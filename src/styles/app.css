@@ -248,6 +248,53 @@ body {
   cursor: not-allowed;
 }
 
+.tb-time24 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  height: 40px;
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--tb-radius-ctrl);
+  background: var(--surface-2);
+  font-variant-numeric: tabular-nums;
+  transition: border-color 150ms var(--tb-ease), background-color 150ms var(--tb-ease);
+}
+
+.tb-time24:focus-within {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.tb-time24 select {
+  height: 36px;
+  min-height: 36px;
+  width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: center;
+  text-align-last: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.tb-time24 select:focus {
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tb-time24-sep {
+  color: var(--muted);
+  font-weight: 500;
+  padding-inline: 2px;
+  user-select: none;
+}
+
 .tb-root :where(button, a.button, a.tb-btn) {
   display: inline-flex;
   align-items: center;

@@ -16,6 +16,7 @@ import { tbSupabase } from '../lib/supabase'
 import { useWorkshop } from '../lib/workshop'
 import { printQrPoster, renderQrPosterPng } from '../lib/qrPoster'
 import { InteractiveMapPicker } from '../components/InteractiveMapPicker'
+import { TimeInput24h } from '../components/TimeInput24h'
 import type { TbWorkshopSettings } from '../lib/types'
 
 type SearchPlace = { display_name: string; lat: string; lon: string }
@@ -413,22 +414,22 @@ export function QrSetupPage() {
             </div>
 
             <div className="tb-grid-4">
-              <label>
+              <div className="tb-field">
                 <span className="tb-field-label">Vào ca mặc định</span>
-                <input type="time" value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} />
-              </label>
-              <label>
+                <TimeInput24h label="Vào ca mặc định" value={shiftStart} onChange={setShiftStart} />
+              </div>
+              <div className="tb-field">
                 <span className="tb-field-label">Tan ca mặc định</span>
-                <input type="time" value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} />
-              </label>
-              <label>
+                <TimeInput24h label="Tan ca mặc định" value={shiftEnd} onChange={setShiftEnd} />
+              </div>
+              <div className="tb-field">
                 <span className="tb-field-label">Nghỉ trưa từ</span>
-                <input type="time" value={breakStart} onChange={(e) => setBreakStart(e.target.value)} />
-              </label>
-              <label>
+                <TimeInput24h label="Nghỉ trưa từ" value={breakStart} onChange={setBreakStart} />
+              </div>
+              <div className="tb-field">
                 <span className="tb-field-label">Nghỉ trưa đến</span>
-                <input type="time" value={breakEnd} onChange={(e) => setBreakEnd(e.target.value)} />
-              </label>
+                <TimeInput24h label="Nghỉ trưa đến" value={breakEnd} onChange={setBreakEnd} />
+              </div>
             </div>
 
             <div className="tb-inline-actions" style={{ justifyContent: 'space-between' }}>

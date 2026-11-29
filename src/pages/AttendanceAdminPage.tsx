@@ -5,6 +5,7 @@ import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { DatePicker } from '../components/DatePicker'
 import { Icon } from '../components/Icon'
+import { TimeInput24h } from '../components/TimeInput24h'
 import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
 import { formatWorkedMinutes, minutesToHours } from '../lib/attendanceUtils'
 import { tbSupabase } from '../lib/supabase'
@@ -270,14 +271,23 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                 ))}
               </select>
             </label>
-            <label>
+            <div className="tb-field">
               <span className="tb-field-label">Giờ vào ca</span>
-              <input type="time" value={form.checkIn} onChange={(e) => setForm({ ...form, checkIn: e.target.value })} />
-            </label>
-            <label>
+              <TimeInput24h
+                label="Giờ vào ca"
+                value={form.checkIn}
+                onChange={(checkIn) => setForm({ ...form, checkIn })}
+              />
+            </div>
+            <div className="tb-field">
               <span className="tb-field-label">Giờ tan ca</span>
-              <input type="time" value={form.checkOut} onChange={(e) => setForm({ ...form, checkOut: e.target.value })} />
-            </label>
+              <TimeInput24h
+                label="Giờ tan ca"
+                allowEmpty
+                value={form.checkOut}
+                onChange={(checkOut) => setForm({ ...form, checkOut })}
+              />
+            </div>
           </div>
 
           <div className="tb-grid-2">
@@ -727,14 +737,14 @@ function ShiftsManagerTab({
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
-            <label>
+            <div className="tb-field">
               <span className="tb-field-label">Giờ vào ca</span>
-              <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-            </label>
-            <label>
+              <TimeInput24h label="Giờ vào ca" value={startTime} onChange={setStartTime} />
+            </div>
+            <div className="tb-field">
               <span className="tb-field-label">Giờ tan ca</span>
-              <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
-            </label>
+              <TimeInput24h label="Giờ tan ca" value={endTime} onChange={setEndTime} />
+            </div>
           </div>
 
           <label style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -744,14 +754,14 @@ function ShiftsManagerTab({
 
           {hasBreak && (
             <div className="tb-grid-2">
-              <label>
+              <div className="tb-field">
                 <span className="tb-field-label">Nghỉ trưa từ</span>
-                <input type="time" value={breakStart} onChange={(e) => setBreakStart(e.target.value)} />
-              </label>
-              <label>
+                <TimeInput24h label="Nghỉ trưa từ" value={breakStart} onChange={setBreakStart} />
+              </div>
+              <div className="tb-field">
                 <span className="tb-field-label">Nghỉ trưa đến</span>
-                <input type="time" value={breakEnd} onChange={(e) => setBreakEnd(e.target.value)} />
-              </label>
+                <TimeInput24h label="Nghỉ trưa đến" value={breakEnd} onChange={setBreakEnd} />
+              </div>
             </div>
           )}
 
