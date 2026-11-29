@@ -8,14 +8,14 @@ import { useTbAuth } from '../lib/auth'
 import { BrandLogo } from './BrandLogo'
 import { useWorkshop } from '../lib/workshop'
 
-type NavItem = { to: string; label: string; icon: IconName; managerOnly?: boolean }
+type NavItem = { to: string; label: string; short: string; icon: IconName; managerOnly?: boolean }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/qr-setup', label: 'Mã QR & Vị trí', icon: 'qr', managerOnly: true },
-  { to: '/attendance', label: 'Chấm công', icon: 'calendar', managerOnly: true },
-  { to: '/checkin', label: 'Quét QR', icon: 'check' },
-  { to: '/orders', label: 'Mã hàng', icon: 'product', managerOnly: true },
-  { to: '/workers', label: 'Nhân sự', icon: 'staff', managerOnly: true },
+  { to: '/qr-setup', label: 'Mã QR & Vị trí', short: 'Mã QR', icon: 'qr', managerOnly: true },
+  { to: '/attendance', label: 'Chấm công', short: 'Chấm công', icon: 'calendar', managerOnly: true },
+  { to: '/checkin', label: 'Quét QR', short: 'Quét QR', icon: 'check' },
+  { to: '/orders', label: 'Mã hàng', short: 'Mã hàng', icon: 'product', managerOnly: true },
+  { to: '/workers', label: 'Nhân sự', short: 'Nhân sự', icon: 'staff', managerOnly: true },
 ]
 
 const THEME_CHOICES: { value: ThemeMode; label: string; icon: IconName }[] = [
@@ -65,9 +65,12 @@ export function AppLayout() {
 
           <nav className="tb-nav" aria-label="Điều hướng xưởng">
             {visibleItems.map((item) => (
-              <NavLink key={item.to} to={item.to}>
+              <NavLink key={item.to} to={item.to} aria-label={item.label} title={item.label}>
                 <Icon name={item.icon} size={16} />
-                <span>{item.label}</span>
+                <span className="tb-nav-label">{item.label}</span>
+                <span className="tb-nav-short" aria-hidden="true">
+                  {item.short}
+                </span>
               </NavLink>
             ))}
           </nav>

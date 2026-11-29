@@ -22,6 +22,8 @@ export function DatePicker({
   label,
   invalid,
   align = 'auto',
+  placeholder,
+  clearable = false,
 }: {
   value: string
   onChange: (value: string) => void
@@ -30,6 +32,8 @@ export function DatePicker({
   label: string
   invalid?: boolean
   align?: 'left' | 'right' | 'auto'
+  placeholder?: string
+  clearable?: boolean
 }) {
   const { t } = useI18n()
   const fmt = useDateFormat()
@@ -88,8 +92,10 @@ export function DatePicker({
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="calendar" size={18} />
-        <span>
-          {value ? fmt(value, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : t('Chọn ngày')}
+        <span className={value ? undefined : 'date-field-placeholder'}>
+          {value
+            ? fmt(value, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })
+            : (placeholder ?? t('Chọn ngày'))}
         </span>
       </button>
       {open && (
@@ -107,6 +113,14 @@ export function DatePicker({
               onChange(iso)
               setOpen(false)
             }}
+            onClear={
+              clearable && value
+                ? () => {
+                    onChange('')
+                    setOpen(false)
+                  }
+                : undefined
+            }
           />
         </div>
       )}
@@ -121,11 +135,13 @@ export function Calendar({
   onChange,
   max,
   min,
+  onClear,
 }: {
   value: string
   onChange: (value: string) => void
   max?: string
   min?: string
+  onClear?: () => void
 }) {
   const { t } = useI18n()
   const fmt = useDateFormat()
@@ -204,7 +220,12 @@ export function Calendar({
           )
         })}
       </div>
-      <div className="date-foot">
+      <div className={`date-foot${onClear ? ' has-clear' : ''}`}>
+        {onClear && (
+          <button type="button" className="link" onClick={onClear}>
+            Bỏ chọn ngày
+          </button>
+        )}
         <button type="button" className="link" disabled={disabled(today)} onClick={() => choose(today)}>
           {t('Hôm nay')}
         </button>

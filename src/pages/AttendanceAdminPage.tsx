@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
 import { DatePicker } from '../components/DatePicker'
+import { MonthInput } from '../components/MonthInput'
 import { Icon } from '../components/Icon'
 import { TimeInput24h } from '../components/TimeInput24h'
 import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
@@ -357,7 +358,7 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                 <th>Giờ công</th>
                 <th>Tăng ca</th>
                 <th>Ghi chú</th>
-                <th />
+                <th aria-label="Thao tác" />
               </tr>
             </thead>
             <tbody>
@@ -390,7 +391,7 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                         <span className="muted">0p</span>
                       )}
                     </td>
-                    <td className="muted">{r.note ?? ''}</td>
+                    <td className="muted tb-cell-wrap">{r.note ?? ''}</td>
                     <td className="actions">
                       <button type="button" className="link" onClick={() => startEditRow(r, true)}>
                         + Tăng ca
@@ -519,10 +520,7 @@ function TimesheetSummaryTab({ staff }: { staff: TbStaffRow[] }) {
   return (
     <div>
       <div className="tb-toolbar">
-        <label className="tb-inline-field">
-          <span>Tháng chấm công</span>
-          <input type="month" value={month} max={todayVN().slice(0, 7)} onChange={(e) => setMonth(e.target.value)} />
-        </label>
+        <MonthInput label="Tháng chấm công" value={month} max={todayVN().slice(0, 7)} onChange={setMonth} />
         <button type="button" className="primary" disabled={summary.length === 0} onClick={exportExcel}>
           <Icon name="download" size={16} />
           <span>Xuất Excel (.xlsx)</span>
@@ -711,9 +709,7 @@ function ShiftsManagerTab({
   return (
     <div>
       <div className="tb-toolbar">
-        <span className="muted" style={{ fontSize: 13 }}>
-          Thêm ca sáng, ca tối hoặc ca riêng và gán cho nhân viên trong mục Nhân sự
-        </span>
+        <p className="tb-toolbar-note">Thêm ca sáng, ca tối hoặc ca riêng và gán cho nhân viên trong mục Nhân sự</p>
         <button type="button" className="primary" onClick={openCreate}>
           <span>Thêm ca mới</span>
         </button>
@@ -747,7 +743,7 @@ function ShiftsManagerTab({
             </div>
           </div>
 
-          <label style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <label className="tb-check">
             <input type="checkbox" checked={hasBreak} onChange={(e) => setHasBreak(e.target.checked)} />
             <span>Trừ giờ nghỉ trưa trong ca này</span>
           </label>
@@ -788,7 +784,7 @@ function ShiftsManagerTab({
                 <th>Giờ làm</th>
                 <th>Nghỉ trưa</th>
                 <th>Mặc định</th>
-                <th />
+                <th aria-label="Thao tác" />
               </tr>
             </thead>
             <tbody>
@@ -818,11 +814,15 @@ function ShiftsManagerTab({
                     <button type="button" className="link" onClick={() => openEdit(sh)}>
                       Sửa
                     </button>
-                    {!sh.is_default && (
-                      <button type="button" className="link danger" onClick={() => removeShift(sh)}>
-                        Xoá
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="link danger"
+                      disabled={sh.is_default}
+                      title={sh.is_default ? 'Đặt ca khác làm mặc định trước khi xoá ca này' : undefined}
+                      onClick={() => removeShift(sh)}
+                    >
+                      Xoá
+                    </button>
                   </td>
                 </tr>
               ))}

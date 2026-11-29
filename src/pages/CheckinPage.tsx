@@ -10,6 +10,7 @@ import {
   OUT_OF_AREA_MESSAGE,
 } from '../lib/attendanceUtils'
 import { Icon } from '../components/Icon'
+import { MonthInput } from '../components/MonthInput'
 import { tbSupabase } from '../lib/supabase'
 import { useTbAuth } from '../lib/auth'
 import { useWorkshop } from '../lib/workshop'
@@ -578,10 +579,7 @@ export function CheckinPage() {
               <h2>Giờ công của tôi</h2>
               <p className="tb-card-desc">Tổng hợp ngày đi làm và thời lượng ca đã chốt</p>
             </div>
-            <label className="tb-inline-field">
-              <span>Tháng</span>
-              <input type="month" value={month} max={todayVN().slice(0, 7)} onChange={(e) => setMonth(e.target.value)} />
-            </label>
+            <MonthInput value={month} max={todayVN().slice(0, 7)} onChange={setMonth} />
           </div>
 
           <div className="tb-stats-2">
@@ -643,7 +641,7 @@ export function CheckinPage() {
                           </span>
                         )}
                       </td>
-                      <td className="muted">{r.note ?? ''}</td>
+                      <td className="muted tb-cell-wrap">{r.note ?? ''}</td>
                     </tr>
                   ))}
                 </tbody>

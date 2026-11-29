@@ -258,7 +258,7 @@ export function WorkersPage() {
                     {u.email}
                   </span>
                 </div>
-                <div className="tb-inline-actions">
+                <div className="tb-inline-actions tb-approval-actions">
                   <select
                     aria-label="Chọn tổ chuyên môn"
                     value={pendingDept[u.user_id] ?? 'May'}
@@ -516,7 +516,7 @@ export function WorkersPage() {
                 <th>Ca làm</th>
                 <th>Điện thoại</th>
                 <th>Vai trò</th>
-                <th />
+                <th aria-label="Thao tác" />
               </tr>
             </thead>
             <tbody>

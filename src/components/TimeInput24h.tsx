@@ -1,3 +1,5 @@
+import { Icon } from './Icon'
+
 const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'))
 const MINUTES_60 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'))
 
@@ -36,7 +38,7 @@ export function TimeInput24h({
   }
 
   return (
-    <div className="tb-time24" aria-label={label}>
+    <div className={`tb-time24${disabled ? ' is-disabled' : ''}`} role="group" aria-label={label}>
       <select
         aria-label={label ? `${label} (giờ)` : 'Giờ'}
         value={hour}
@@ -66,6 +68,9 @@ export function TimeInput24h({
           </option>
         ))}
       </select>
+      <span className="tb-time24-icon" aria-hidden="true">
+        <Icon name="clock" size={16} />
+      </span>
     </div>
   )
 }

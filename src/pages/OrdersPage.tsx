@@ -309,10 +309,17 @@ export function OrdersPage() {
                 onChange={(v) => setDraft({ ...draft, receivedDate: v })}
               />
             </div>
-            <label>
+            <div className="tb-field">
               <span className="tb-field-label">Hạn giao hàng</span>
-              <input type="date" value={draft.dueDate} onChange={(e) => setDraft({ ...draft, dueDate: e.target.value })} />
-            </label>
+              <DatePicker
+                label="Hạn giao hàng"
+                placeholder="Chưa đặt hạn giao"
+                clearable
+                min={draft.receivedDate || undefined}
+                value={draft.dueDate}
+                onChange={(v) => setDraft({ ...draft, dueDate: v })}
+              />
+            </div>
           </div>
 
           <label>
@@ -368,7 +375,7 @@ export function OrdersPage() {
                 <th>Tiến độ sản lượng</th>
                 <th>Khâu hiện tại</th>
                 <th>Hạn giao</th>
-                {isManager && <th />}
+                {isManager && <th aria-label="Thao tác" />}
               </tr>
             </thead>
             <tbody>
@@ -376,8 +383,8 @@ export function OrdersPage() {
                 const ratio = Math.min(1, row.planned_qty > 0 ? row.completed_qty / row.planned_qty : 0)
                 return (
                   <tr key={row.id}>
-                    <td>
-                      <strong>{row.order_code}</strong> · {row.style_name}
+                    <td className="tb-cell-wrap">
+                      <strong>{row.order_code}</strong> {row.style_name}
                       {row.note && (
                         <>
                           <br />
