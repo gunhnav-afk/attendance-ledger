@@ -11,7 +11,7 @@ import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/
 import { formatWorkedMinutes, minutesToHours } from '../lib/attendanceUtils'
 import { tbSupabase } from '../lib/supabase'
 import { useWorkshop } from '../lib/workshop'
-import type { TbAttendanceLog, TbStaffRow, TbWorkshopShift } from '../lib/types'
+import type { TbAttendanceGrant, TbAttendanceLog, TbStaffRow, TbWorkshopShift } from '../lib/types'
 
 const OVERTIME_PRESETS = [
   { label: '0p', value: 0 },
@@ -54,6 +54,9 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
   })
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [grants, setGrants] = useState<TbAttendanceGrant[]>([])
+  const [grantForm, setGrantForm] = useState<{ userId: string; kind: string; note: string } | null>(null)
+  const [grantSaving, setGrantSaving] = useState(false)
 
   const staffMap = useMemo(() => new Map(staff.map((s) => [s.user_id, s])), [staff])
   const approvedStaff = useMemo(() => staff.filter((s) => s.status === 'approved'), [staff])
@@ -73,6 +76,56 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
       cancelled = true
     }
   }, [date, version])
+
+  useEffect(() => {
+    let cancelled = false
+    tbSupabase
+      .from('attendance_grants')
+      .select('*')
+      .eq('work_date', date)
+      .order('created_at', { ascending: true })
+      .then(({ data }) => {
+        if (!cancelled) setGrants(data ?? [])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [date, version])
+
+  const canGrant = date >= todayVN()
+  const shiftNameById = useMemo(() => new Map(shifts.map((sh) => [sh.id, sh.name])), [shifts])
+
+  const saveGrant = async () => {
+    if (!grantForm?.userId) return
+    setGrantSaving(true)
+    const isOvertime = grantForm.kind === 'overtime'
+    const { error } = await tbSupabase.rpc('workshop_grant_attendance', {
+      p_user_id: grantForm.userId,
+      p_work_date: date,
+      p_kind: isOvertime ? 'overtime' : 'shift',
+      p_shift_id: isOvertime ? null : grantForm.kind,
+      p_note: grantForm.note.trim() || null,
+    })
+    setGrantSaving(false)
+    if (error) {
+      toast.error(errorMessage(error))
+      return
+    }
+    const person = staffMap.get(grantForm.userId)?.full_name || 'nhân viên'
+    toast.success(`Đã phân công ${isOvertime ? 'tăng ca' : shiftNameById.get(grantForm.kind)} cho ${person}`)
+    setGrantForm(null)
+    setVersion((v) => v + 1)
+  }
+
+  const revokeGrant = async (g: TbAttendanceGrant) => {
+    const { error } = await tbSupabase.rpc('workshop_revoke_attendance_grant', { p_grant_id: g.id })
+    if (error) {
+      toast.error(errorMessage(error))
+      return
+    }
+    toast.success('Đã huỷ phân công')
+    setVersion((v) => v + 1)
+  }
 
   const stats = useMemo(() => {
     const list = rows?.list ?? []
@@ -233,6 +286,14 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
             <Icon name="printer" size={16} />
             <span>In bảng QR</span>
           </Link>
+          {canGrant && (
+            <button
+              type="button"
+              onClick={() => setGrantForm({ userId: approvedStaff[0]?.user_id ?? '', kind: 'overtime', note: '' })}
+            >
+              <span>Phân công ca / Tăng ca</span>
+            </button>
+          )}
           <button type="button" className="primary" onClick={startNewManual}>
             <span>Chấm công bù / Tăng ca</span>
           </button>
@@ -340,6 +401,100 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
         </div>
       )}
 
+      {grantForm && (
+        <div className="card form" style={{ marginBottom: 16 }}>
+          <div className="tb-toolbar" style={{ marginBottom: 0 }}>
+            <h2>Phân công quét thêm · {formatDate(date)}</h2>
+            <button type="button" className="tb-ghost" onClick={() => setGrantForm(null)}>
+              Đóng
+            </button>
+          </div>
+          <p className="tb-card-desc" style={{ margin: 0 }}>
+            Nhân viên đã tan ca chỉ quét QR tiếp được khi có phân công này
+          </p>
+          <div className="tb-grid-4">
+            <label className="tb-span-2">
+              <span className="tb-field-label">Nhân viên</span>
+              <select
+                value={grantForm.userId}
+                onChange={(e) => setGrantForm({ ...grantForm, userId: e.target.value })}
+              >
+                {approvedStaff.map((st) => (
+                  <option key={st.user_id} value={st.user_id}>
+                    {st.full_name || st.email} ({st.department})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="tb-span-2">
+              <span className="tb-field-label">Phân công</span>
+              <select value={grantForm.kind} onChange={(e) => setGrantForm({ ...grantForm, kind: e.target.value })}>
+                <option value="overtime">Tăng ca (tính giờ tăng ca)</option>
+                {shifts.map((sh) => (
+                  <option key={sh.id} value={sh.id}>
+                    {sh.name} ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            <span className="tb-field-label">Ghi chú</span>
+            <input
+              type="text"
+              placeholder="Tăng ca hàng gấp, thay ca tối…"
+              value={grantForm.note}
+              onChange={(e) => setGrantForm({ ...grantForm, note: e.target.value })}
+            />
+          </label>
+          <div className="tb-inline-actions">
+            <button type="button" className="primary" disabled={grantSaving} onClick={saveGrant}>
+              {grantSaving ? 'Đang lưu…' : 'Lưu phân công'}
+            </button>
+            <button type="button" onClick={() => setGrantForm(null)}>
+              Huỷ
+            </button>
+          </div>
+        </div>
+      )}
+
+      {grants.length > 0 && (
+        <div className="tb-approval-box">
+          <h2>
+            Phân công quét thêm
+            <span className="badge badge-low">{grants.length}</span>
+          </h2>
+          <div className="tb-approval-list">
+            {grants.map((g) => {
+              const person = staffMap.get(g.user_id)
+              return (
+                <div key={g.id} className="tb-approval-row">
+                  <div>
+                    <strong style={{ display: 'block', color: 'var(--text-h)' }}>
+                      {person?.full_name || person?.email || g.user_id.slice(0, 8)}
+                    </strong>
+                    <span className="muted" style={{ fontSize: 12.5 }}>
+                      {g.kind === 'overtime' ? 'Tăng ca' : (shiftNameById.get(g.shift_id ?? '') ?? 'Ca phân công')}
+                      {g.note ? ` · ${g.note}` : ''}
+                    </span>
+                  </div>
+                  {g.used_attendance_id ? (
+                    <span className="badge badge-ok">Đã quét</span>
+                  ) : (
+                    <div className="tb-inline-actions">
+                      <span className="badge badge-low">Chờ quét</span>
+                      <button type="button" className="link danger" onClick={() => revokeGrant(g)}>
+                        Huỷ
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {!rows ? (
         <div className="tb-empty">Đang tải danh sách chấm công…</div>
       ) : rows.error ? (
@@ -373,11 +528,25 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                       {info?.worker_code && <span className="muted"> · {info.worker_code}</span>}
                     </td>
                     <td>{info?.department ?? '—'}</td>
-                    <td className="muted">{r.shift_name || info?.shift_name || 'Ca chuẩn'}</td>
+                    <td className="muted">
+                      {r.shift_name || info?.shift_name || 'Ca chuẩn'}
+                      {r.is_overtime && (
+                        <span className="badge badge-ok" style={{ marginLeft: 8 }}>
+                          Tăng ca QR
+                        </span>
+                      )}
+                    </td>
                     <td>{formatTimeInputVN(r.check_in_at)}</td>
                     <td>
                       {r.check_out_at ? (
-                        formatTimeInputVN(r.check_out_at)
+                        <>
+                          {formatTimeInputVN(r.check_out_at)}
+                          {r.left_early && (
+                            <span className="badge badge-out" style={{ marginLeft: 8 }}>
+                              Về sớm
+                            </span>
+                          )}
+                        </>
                       ) : (
                         <span className="badge badge-low">Đang làm</span>
                       )}
@@ -394,6 +563,18 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                     </td>
                     <td className="muted tb-cell-wrap">{r.note ?? ''}</td>
                     <td className="actions">
+                      {canGrant && r.check_out_at && (
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => {
+                            setGrantForm({ userId: r.user_id, kind: 'overtime', note: '' })
+                            window.scrollTo({ top: 0, behavior: 'smooth' })
+                          }}
+                        >
+                          Phân công
+                        </button>
+                      )}
                       <button type="button" className="link" onClick={() => startEditRow(r, true)}>
                         + Tăng ca
                       </button>

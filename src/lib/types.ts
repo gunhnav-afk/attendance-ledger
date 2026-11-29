@@ -79,8 +79,42 @@ export type TbAttendanceLog = {
   source: 'qr_gps' | 'manual'
   note: string | null
   adjusted_by: string | null
+  grant_id?: string | null
+  is_overtime?: boolean
+  left_early?: boolean
   created_at: string
 }
+
+export type TbAttendanceGrant = {
+  id: string
+  user_id: string
+  work_date: string
+  kind: 'overtime' | 'shift'
+  shift_id: string | null
+  note: string | null
+  granted_by: string | null
+  used_attendance_id: string | null
+  created_at: string
+}
+
+export type TbAttendanceToday =
+  | { state: 'none' }
+  | {
+      state: 'in_shift'
+      check_in_at: string
+      shift_name: string | null
+      shift_end: string | null
+      shift_end_at: string | null
+      is_overtime: boolean
+    }
+  | {
+      state: 'completed'
+      check_in_at: string
+      check_out_at: string | null
+      shift_name: string | null
+      grant_kind: 'overtime' | 'shift' | null
+      grant_shift_name: string | null
+    }
 
 export type TbProductionOrder = {
   id: string
@@ -115,10 +149,15 @@ export type TbStaffRow = {
 
 export type TbQrAttendanceResult = {
   id: string
-  action: 'check_in' | 'check_out'
-  timestamp: string
-  distance_m: number
-  worked_minutes: number
+  action: 'check_in' | 'check_out' | 'already_in' | 'confirm_early' | 'completed'
+  timestamp: string | null
+  distance_m?: number
+  worked_minutes?: number
+  is_overtime?: boolean
+  left_early?: boolean
+  shift_name?: string | null
+  shift_end?: string | null
+  check_in_at?: string | null
 }
 
 export type ThienBaoDatabase = {
@@ -162,6 +201,12 @@ export type ThienBaoDatabase = {
         Update: never
         Relationships: []
       }
+      attendance_grants: {
+        Row: TbAttendanceGrant
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       production_orders: {
         Row: TbProductionOrder
         Insert: {
@@ -187,9 +232,27 @@ export type ThienBaoDatabase = {
       get_workshop_public_config: { Args: Record<never, never>; Returns: TbPublicConfig }
       rotate_workshop_qr: { Args: Record<never, never>; Returns: string }
       submit_qr_attendance: {
-        Args: { p_qr_token: string; p_lat: number; p_lng: number; p_accuracy_m?: number | null }
+        Args: {
+          p_qr_token: string
+          p_lat: number
+          p_lng: number
+          p_accuracy_m?: number | null
+          p_confirm_early?: boolean
+        }
         Returns: TbQrAttendanceResult
       }
+      get_my_attendance_today: { Args: Record<never, never>; Returns: TbAttendanceToday }
+      workshop_grant_attendance: {
+        Args: {
+          p_user_id: string
+          p_work_date: string
+          p_kind: 'overtime' | 'shift'
+          p_shift_id?: string | null
+          p_note?: string | null
+        }
+        Returns: string
+      }
+      workshop_revoke_attendance_grant: { Args: { p_grant_id: string }; Returns: undefined }
       admin_upsert_attendance: {
         Args: {
           p_attendance_id: string | null

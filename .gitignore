@@ -46,3 +46,4 @@ supabase/*.json
 
 .vercel
 .env*
+supabase/.temp

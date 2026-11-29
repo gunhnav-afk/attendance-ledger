@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useToast } from '../lib/toast'
+import { useConfirm } from '../lib/confirm'
 import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
 import {
   evaluateCheckinZone,
@@ -14,7 +14,8 @@ import { MonthInput } from '../components/MonthInput'
 import { tbSupabase } from '../lib/supabase'
 import { useTbAuth } from '../lib/auth'
 import { useWorkshop } from '../lib/workshop'
-import type { TbAttendanceLog } from '../lib/types'
+import type { TbAttendanceLog, TbAttendanceToday } from '../lib/types'
+import { describeScanResult, formatTimeVN, type ScanFeedback as Feedback } from '../lib/scanResult'
 import { QrCameraScanner } from '../components/QrCameraScanner'
 
 type PermState = 'unknown' | 'granted' | 'prompt' | 'denied'
@@ -30,16 +31,6 @@ type GpsState =
   | { status: 'error'; code: GpsErrorCode; message: string }
 
 const GPS_FRESH_MS = 20_000
-
-function formatTimeVN(iso: string | null): string {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleTimeString('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-}
 
 function currentTimestampMs(): number {
   return Date.now()
@@ -136,10 +127,14 @@ function acquireBrowserGps(onDone: (next: GpsState) => void): () => void {
   }
 }
 
+function currentIsoNow(): string {
+  return new Date(currentTimestampMs()).toISOString()
+}
+
 export function CheckinPage() {
   const { session } = useTbAuth()
   const { config, isManager } = useWorkshop()
-  const toast = useToast()
+  const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
   const urlQrToken = searchParams.get('k')?.trim() ?? ''
 
@@ -147,7 +142,8 @@ export function CheckinPage() {
   const [gps, setGps] = useState<GpsState>({ status: 'idle' })
   const [scannerOpen, setScannerOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null)
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const [today, setToday] = useState<TbAttendanceToday | null>(null)
   const [month, setMonth] = useState(() => todayVN().slice(0, 7))
   const [logs, setLogs] = useState<{ rows: TbAttendanceLog[]; error: string | null } | null>(null)
   const [version, setVersion] = useState(0)
@@ -214,8 +210,10 @@ export function CheckinPage() {
           })
         },
         (err) => {
-          if (!cancelled && err.code === err.PERMISSION_DENIED) {
-            setPermState('denied')
+          if (cancelled || err.code !== err.PERMISSION_DENIED) return
+          setPermState('denied')
+          if (gpsRef.current.status !== 'ready') {
+            setGps({ status: 'error', code: 'denied', message: getLocationUnlockHint() })
           }
         },
         { enableHighAccuracy: true, maximumAge: 15_000, timeout: 10_000 },
@@ -239,12 +237,6 @@ export function CheckinPage() {
             if (status.state === 'granted') {
               locateNow({ silentIfFresh: true })
               startLiveWatch()
-            } else if (status.state === 'denied') {
-              setGps({
-                status: 'error',
-                code: 'denied',
-                message: getLocationUnlockHint(),
-              })
             }
           }
         })
@@ -284,6 +276,17 @@ export function CheckinPage() {
       cancelled = true
     }
   }, [userId, month, version])
+
+  useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+    tbSupabase.rpc('get_my_attendance_today').then(({ data }) => {
+      if (!cancelled && data) setToday(data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [userId, version])
 
   const workshopPoint = useMemo(() => {
     if (!config || config.latitude == null || config.longitude == null) return null
@@ -334,7 +337,7 @@ export function CheckinPage() {
       if (!workshopPoint || !config) {
         pendingTokenRef.current = null
         clearUrlToken()
-        setFeedback({ ok: false, text: 'Quản lý chưa cài đặt vị trí bản đồ cho xưởng' })
+        setFeedback({ tone: 'error', text: 'Quản lý chưa cài đặt vị trí bản đồ cho xưởng' })
         return
       }
 
@@ -348,39 +351,52 @@ export function CheckinPage() {
       if (!zone.allowed) {
         pendingTokenRef.current = null
         clearUrlToken()
-        setFeedback({ ok: false, text: OUT_OF_AREA_MESSAGE })
+        setFeedback({ tone: 'error', text: OUT_OF_AREA_MESSAGE })
         return
       }
 
-      submittingRef.current = true
-      setSubmitting(true)
-      const { data, error } = await tbSupabase.rpc('submit_qr_attendance', {
-        p_qr_token: token,
-        p_lat: fix.lat,
-        p_lng: fix.lng,
-        p_accuracy_m: fix.accuracy,
-      })
-      submittingRef.current = false
-      setSubmitting(false)
+      const send = async (early: boolean) => {
+        submittingRef.current = true
+        setSubmitting(true)
+        const res = await tbSupabase.rpc('submit_qr_attendance', {
+          p_qr_token: token,
+          p_lat: fix.lat,
+          p_lng: fix.lng,
+          p_accuracy_m: fix.accuracy,
+          p_confirm_early: early,
+        })
+        submittingRef.current = false
+        setSubmitting(false)
+        return res
+      }
+
+      let { data, error } = await send(false)
       pendingTokenRef.current = null
       clearUrlToken()
 
-      if (error) {
-        setFeedback({ ok: false, text: mapAttendanceErrorMessage(errorMessage(error)) })
+      if (!error && data?.action === 'confirm_early') {
+        const ok = await confirm({
+          title: 'Xác nhận về sớm',
+          message: `${data.shift_name || 'Ca làm'} kết thúc lúc ${data.shift_end}. Bạn muốn tan ca sớm lúc ${formatTimeVN(currentIsoNow())}?`,
+          confirmText: 'Xác nhận về sớm',
+          cancelText: 'Ở lại làm tiếp',
+        })
+        if (!ok) {
+          setFeedback({ tone: 'info', text: 'Bạn vẫn đang trong ca. Quét lại mã QR khi tan ca.' })
+          return
+        }
+        ;({ data, error } = await send(true))
+      }
+
+      if (error || !data) {
+        setFeedback({ tone: 'error', text: mapAttendanceErrorMessage(errorMessage(error)) })
         return
       }
 
-      const timeText = formatTimeVN(data.timestamp)
-      const msg =
-        data.action === 'check_in'
-          ? `Đã chấm công vào ca lúc ${timeText}`
-          : `Đã chấm công tan ca lúc ${timeText} · Ghi nhận ${formatWorkedMinutes(data.worked_minutes)}`
-
-      toast.success(msg)
-      setFeedback({ ok: true, text: msg })
+      setFeedback(describeScanResult(data))
       setVersion((v) => v + 1)
     },
-    [clearUrlToken, config, toast, workshopPoint],
+    [clearUrlToken, config, confirm, workshopPoint],
   )
 
   // Tự động chấm công ngay khi có cả mã QR hợp lệ + vị trí GPS + cấu hình xưởng (không hỏi xác nhận thêm)
@@ -395,17 +411,6 @@ export function CheckinPage() {
 
   const handleEnableGpsClick = () => {
     setFeedback(null)
-    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
-      navigator.permissions
-        .query({ name: 'geolocation' })
-        .then((status) => {
-          setPermState(status.state)
-          if (status.state === 'denied') {
-            toast.error('Trình duyệt đang chặn Vị trí. Hãy mở quyền Vị trí theo hướng dẫn rồi bấm Tải lại trang.')
-          }
-        })
-        .catch(() => {})
-    }
     locateNow({ silentIfFresh: false })
   }
 
@@ -425,7 +430,7 @@ export function CheckinPage() {
       const parsed = extractQrToken(rawValue)
       setScannerOpen(false)
       if (!parsed) {
-        setFeedback({ ok: false, text: 'Mã QR vừa quét không thuộc xưởng Thiên Bảo Clothes' })
+        setFeedback({ tone: 'error', text: 'Mã QR vừa quét không thuộc xưởng Thiên Bảo Clothes' })
         return
       }
       setFeedback(null)
@@ -442,7 +447,17 @@ export function CheckinPage() {
     [config, executeAutoAttendance, locateNow, workshopPoint],
   )
 
-  const isGpsBlocked = permState === 'denied' || (gps.status === 'error' && gps.code === 'denied')
+  // Chỉ coi là bị chặn khi trình duyệt thực sự từ chối trả vị trí (Permissions API trên iOS báo sai)
+  const isGpsBlocked = gps.status === 'error' && gps.code === 'denied'
+  const isDayDone = today?.state === 'completed' && !today.grant_kind
+  const scanLabel =
+    today?.state === 'in_shift'
+      ? today.is_overtime
+        ? 'Quét QR kết thúc tăng ca'
+        : 'Quét QR tan ca'
+      : today?.state === 'completed'
+        ? `Quét QR vào ${today.grant_shift_name ?? 'ca mới'}`
+        : 'Quét QR vào ca'
   const isGpsReady = gps.status === 'ready'
   const isOutOfZone = Boolean(zoneStatus && !zoneStatus.allowed)
 
@@ -482,8 +497,42 @@ export function CheckinPage() {
               </div>
             )}
 
-            {/* Trạng thái quyền & khu vực chấm công */}
-            {isGpsBlocked ? (
+            {/* Trạng thái ca hôm nay */}
+            {today?.state === 'in_shift' && (
+              <div className="tb-gps-status">
+                <div>
+                  <strong style={{ display: 'block', color: 'var(--text-h)' }}>
+                    {today.is_overtime
+                      ? `Đang tăng ca từ ${formatTimeVN(today.check_in_at)}`
+                      : `Đã vào ${today.shift_name || 'ca'} lúc ${formatTimeVN(today.check_in_at)}`}
+                  </strong>
+                  <span style={{ fontSize: 12.5 }}>
+                    {today.shift_end && !today.is_overtime
+                      ? `Ca kết thúc lúc ${today.shift_end} · Quét lại mã QR khi tan ca`
+                      : 'Quét lại mã QR khi kết thúc'}
+                  </span>
+                </div>
+              </div>
+            )}
+            {today?.state === 'completed' && (
+              <div className={`tb-gps-status${today.grant_kind ? ' warn' : ' ok'}`}>
+                <div>
+                  <strong style={{ display: 'block' }}>
+                    {today.grant_kind
+                      ? `Được phân công ${today.grant_shift_name ?? 'ca mới'} hôm nay`
+                      : 'Đã hoàn thành ca hôm nay'}
+                  </strong>
+                  <span style={{ fontSize: 12.5 }}>
+                    {today.grant_kind
+                      ? 'Quét mã QR tại xưởng để bắt đầu'
+                      : `${today.shift_name || 'Ca làm'} ${formatTimeVN(today.check_in_at)} – ${formatTimeVN(today.check_out_at)} · Chỉ quét tiếp khi quản lý phân công ca mới hoặc tăng ca`}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Trạng thái vị trí (ẩn khi đã xong ca và không có phân công) */}
+            {isDayDone ? null : isGpsBlocked ? (
               <div className="tb-gps-status bad">
                 <div style={{ width: '100%' }}>
                   <strong style={{ display: 'block', marginBottom: 4 }}>Trình duyệt đang tắt quyền Vị trí</strong>
@@ -501,9 +550,6 @@ export function CheckinPage() {
             ) : gps.status === 'locating' ? (
               <div className="tb-gps-status">
                 <span>Đang kiểm tra vị trí hiện tại…</span>
-                <button type="button" onClick={handleEnableGpsClick}>
-                  Kiểm tra lại
-                </button>
               </div>
             ) : gps.status === 'error' ? (
               <div className="tb-gps-status bad">
@@ -524,7 +570,7 @@ export function CheckinPage() {
                 <div>
                   <strong style={{ display: 'block' }}>Đang trong khu vực xưởng</strong>
                   <span style={{ fontSize: 12.5 }}>
-                    {zoneStatus ? `Cách xưởng ${zoneStatus.meters}m · Quét QR để chấm công ngay` : 'Sẵn sàng quét mã QR'}
+                    {zoneStatus ? `Cách xưởng ${zoneStatus.meters}m` : 'Vị trí hợp lệ'}
                   </span>
                 </div>
                 <button type="button" onClick={handleEnableGpsClick}>
@@ -542,15 +588,14 @@ export function CheckinPage() {
               </div>
             )}
 
-            {/* Chưa cấp quyền GPS -> hiện nút bật GPS; trong vùng xưởng -> hiện nút mở Camera quét QR (Modal) */}
-            {!isGpsReady && !isGpsBlocked && gps.status !== 'locating' && (
+            {!isDayDone && !isGpsReady && !isGpsBlocked && gps.status !== 'locating' && (
               <button type="button" className="primary tb-big-btn" onClick={handleEnableGpsClick}>
                 <Icon name="check" size={16} />
                 <span>Bật vị trí chấm công</span>
               </button>
             )}
 
-            {isGpsReady && !isOutOfZone && (
+            {!isDayDone && isGpsReady && !isOutOfZone && (
               <button
                 type="button"
                 className="primary tb-big-btn"
@@ -558,17 +603,24 @@ export function CheckinPage() {
                 onClick={handleToggleScanner}
               >
                 <Icon name="qr" size={16} />
-                <span>{submitting ? 'Đang chấm công…' : 'Quét mã QR chấm công'}</span>
+                <span>{submitting ? 'Đang chấm công…' : scanLabel}</span>
               </button>
             )}
 
             {scannerOpen && <QrCameraScanner onDetected={onScannedCode} onClose={() => setScannerOpen(false)} />}
 
-            {feedback && !(isOutOfZone && !feedback.ok && feedback.text === OUT_OF_AREA_MESSAGE) && (
-              <p className={feedback.ok ? 'success' : 'error'} role={feedback.ok ? 'status' : 'alert'}>
-                {feedback.text}
-              </p>
-            )}
+            {feedback &&
+              !(isOutOfZone && feedback.text === OUT_OF_AREA_MESSAGE) &&
+              !(isDayDone && feedback.tone === 'info') &&
+              (feedback.tone === 'info' ? (
+                <p className="tb-gps-status" role="status" style={{ margin: 0 }}>
+                  {feedback.text}
+                </p>
+              ) : (
+                <p className={feedback.tone === 'ok' ? 'success' : 'error'} role={feedback.tone === 'ok' ? 'status' : 'alert'}>
+                  {feedback.text}
+                </p>
+              ))}
           </div>
         </div>
 
