@@ -25,7 +25,7 @@ function CrashScreen({ message }: { message: string }) {
     <div className="error-screen">
       <div className="error-page" role="alert">
         <div className="error-code" aria-hidden="true">
-          !
+          503
         </div>
         <h1>{t('Đã có lỗi xảy ra')}</h1>
         <p className="muted">{t('Trang gặp lỗi không mong muốn. Tải lại trang để tiếp tục, dữ liệu đã lưu không bị mất.')}</p>

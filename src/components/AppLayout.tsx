@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { APP_BRAND, APP_SUBTITLE } from '../lib/brand'
+import { APP_BRAND } from '../lib/brand'
 import { useTheme, type ThemeMode } from '../lib/theme'
 import { ErrorPage } from './ErrorPage'
 import { Icon, type IconName } from './Icon'
@@ -52,15 +52,15 @@ export function AppLayout() {
   const displayName = profile?.full_name || (isSuperAdmin ? 'Chủ xưởng' : isManager ? 'Quản lý xưởng' : 'Nhân viên')
   const roleLabel = isSuperAdmin ? 'Chủ xưởng' : isManager ? 'Quản lý' : profile?.department || 'Nhân viên'
   const visibleItems = NAV_ITEMS.filter((item) => !item.managerOnly || isManager)
+  const brandName = config?.workshop_address || APP_BRAND
 
   return (
     <div className="tb-shell">
       <header className="tb-topbar" ref={topbarRef}>
         <div className="tb-topbar-inner">
-          <NavLink to="/" className="tb-brand">
-            <BrandLogo size={30} />
-            <span className="tb-brand-name">{config?.workshop_address || APP_BRAND}</span>
-            <span className="tb-subbrand">{APP_SUBTITLE}</span>
+          <NavLink to="/" className="tb-brand" title={brandName}>
+            <BrandLogo size={28} />
+            <span className="tb-brand-name">{brandName}</span>
           </NavLink>
 
           <nav className="tb-nav" aria-label="Điều hướng xưởng">
