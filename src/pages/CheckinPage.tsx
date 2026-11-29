@@ -1,0 +1,656 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useToast } from '../lib/toast'
+import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
+import {
+  evaluateCheckinZone,
+  extractQrToken,
+  formatWorkedMinutes,
+  mapAttendanceErrorMessage,
+  OUT_OF_AREA_MESSAGE,
+} from '../lib/attendanceUtils'
+import { Icon } from '../components/Icon'
+import { tbSupabase } from '../lib/supabase'
+import { useTbAuth } from '../lib/auth'
+import { useWorkshop } from '../lib/workshop'
+import type { TbAttendanceLog } from '../lib/types'
+import { QrCameraScanner } from '../components/QrCameraScanner'
+
+type PermState = 'unknown' | 'granted' | 'prompt' | 'denied'
+
+type GpsErrorCode = 'denied' | 'timeout' | 'unavailable'
+
+type GpsReady = { status: 'ready'; lat: number; lng: number; accuracy: number; updatedAt: number }
+
+type GpsState =
+  | { status: 'idle' }
+  | { status: 'locating' }
+  | GpsReady
+  | { status: 'error'; code: GpsErrorCode; message: string }
+
+const GPS_FRESH_MS = 20_000
+
+function formatTimeVN(iso: string | null): string {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleTimeString('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function currentTimestampMs(): number {
+  return Date.now()
+}
+
+function getLocationUnlockHint(): string {
+  if (typeof navigator === 'undefined') {
+    return 'Hãy bật quyền Vị trí trong cài đặt trình duyệt rồi tải lại trang.'
+  }
+  const ua = navigator.userAgent || ''
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    return 'Trên iPhone: bấm biểu tượng bên trái thanh địa chỉ để cho phép Vị trí, hoặc vào Cài đặt → Quyền riêng tư & Bảo mật → Dịch vụ định vị → Trang web Safari → chọn "Khi dùng ứng dụng", rồi bấm Tải lại trang.'
+  }
+  if (/Android/i.test(ua)) {
+    return 'Trên Android: bấm biểu tượng bên trái thanh địa chỉ → Quyền → Vị trí → Cho phép (và bật Định vị trên máy), rồi bấm Kiểm tra lại.'
+  }
+  return 'Bấm biểu tượng bên trái thanh địa chỉ trình duyệt → bật quyền Vị trí, rồi bấm Tải lại trang.'
+}
+
+// Lấy toạ độ GPS 2 tầng (GNSS chính xác -> fallback Wi-Fi/trạm phát sóng) kèm hẹn giờ cứng chống treo WebView
+function acquireBrowserGps(onDone: (next: GpsState) => void): () => void {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    onDone({
+      status: 'error',
+      code: 'unavailable',
+      message: 'Thiết bị hoặc trình duyệt này không hỗ trợ định vị vị trí.',
+    })
+    return () => {}
+  }
+
+  let finished = false
+  const finish = (next: GpsState) => {
+    if (finished) return
+    finished = true
+    window.clearTimeout(watchdogId)
+    onDone(next)
+  }
+
+  const watchdogId = window.setTimeout(() => {
+    finish({
+      status: 'error',
+      code: 'timeout',
+      message: 'Chưa lấy được vị trí hiện tại. Hãy bật Định vị trên điện thoại rồi bấm Kiểm tra lại.',
+    })
+  }, 9500)
+
+  const toReady = (pos: GeolocationPosition): GpsReady => ({
+    status: 'ready',
+    lat: pos.coords.latitude,
+    lng: pos.coords.longitude,
+    accuracy: Math.max(1, Math.round(pos.coords.accuracy)),
+    updatedAt: currentTimestampMs(),
+  })
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => finish(toReady(pos)),
+    (err) => {
+      if (finished) return
+      if (err.code === err.PERMISSION_DENIED) {
+        finish({
+          status: 'error',
+          code: 'denied',
+          message: getLocationUnlockHint(),
+        })
+        return
+      }
+      // Tầng 2: hạ sang định vị mạng/Wi-Fi để không bị kẹt trong nhà xưởng hoặc trên PC
+      navigator.geolocation.getCurrentPosition(
+        (pos2) => finish(toReady(pos2)),
+        (err2) => {
+          if (err2.code === err2.PERMISSION_DENIED) {
+            finish({
+              status: 'error',
+              code: 'denied',
+              message: getLocationUnlockHint(),
+            })
+          } else {
+            finish({
+              status: 'error',
+              code: 'unavailable',
+              message: 'Chưa lấy được vị trí hiện tại. Hãy bật Định vị trên điện thoại rồi bấm Kiểm tra lại.',
+            })
+          }
+        },
+        { enableHighAccuracy: false, timeout: 3500, maximumAge: 30_000 },
+      )
+    },
+    { enableHighAccuracy: true, timeout: 5000, maximumAge: 15_000 },
+  )
+
+  return () => {
+    finished = true
+    window.clearTimeout(watchdogId)
+  }
+}
+
+export function CheckinPage() {
+  const { session } = useTbAuth()
+  const { config, isManager } = useWorkshop()
+  const toast = useToast()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const urlQrToken = searchParams.get('k')?.trim() ?? ''
+
+  const [permState, setPermState] = useState<PermState>('unknown')
+  const [gps, setGps] = useState<GpsState>({ status: 'idle' })
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null)
+  const [month, setMonth] = useState(() => todayVN().slice(0, 7))
+  const [logs, setLogs] = useState<{ rows: TbAttendanceLog[]; error: string | null } | null>(null)
+  const [version, setVersion] = useState(0)
+
+  const cancelLocateRef = useRef<(() => void) | null>(null)
+  const gpsRef = useRef<GpsState>(gps)
+  const submittingRef = useRef(false)
+  const pendingTokenRef = useRef<string | null>(urlQrToken || null)
+  const handledUrlTokenRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    gpsRef.current = gps
+  }, [gps])
+
+  useEffect(() => {
+    return () => {
+      cancelLocateRef.current?.()
+    }
+  }, [])
+
+  const locateNow = useCallback((opts?: { silentIfFresh?: boolean }) => {
+    const current = gpsRef.current
+    const hasFreshFix =
+      opts?.silentIfFresh &&
+      current.status === 'ready' &&
+      currentTimestampMs() - current.updatedAt < GPS_FRESH_MS
+
+    cancelLocateRef.current?.()
+    if (!hasFreshFix) {
+      setGps({ status: 'locating' })
+    }
+
+    cancelLocateRef.current = acquireBrowserGps((next) => {
+      cancelLocateRef.current = null
+      if (next.status === 'ready') {
+        setPermState('granted')
+        setGps(next)
+      } else if (next.status === 'error' && (!hasFreshFix || next.code === 'denied')) {
+        if (next.code === 'denied') setPermState('denied')
+        setGps(next)
+      }
+    })
+  }, [])
+
+  // Theo dõi trạng thái quyền Vị trí của trình duyệt; nếu đã cấp quyền sẵn thì tự bắt sóng ngầm ngay
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return
+    let cancelled = false
+    let watchId: number | null = null
+    let permStatus: PermissionStatus | null = null
+
+    const startLiveWatch = () => {
+      if (!navigator.geolocation || watchId !== null) return
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (cancelled) return
+          setPermState('granted')
+          setGps({
+            status: 'ready',
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: Math.max(1, Math.round(pos.coords.accuracy)),
+            updatedAt: currentTimestampMs(),
+          })
+        },
+        (err) => {
+          if (!cancelled && err.code === err.PERMISSION_DENIED) {
+            setPermState('denied')
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 15_000, timeout: 10_000 },
+      )
+    }
+
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((status) => {
+          if (cancelled) return
+          permStatus = status
+          setPermState(status.state)
+          if (status.state === 'granted') {
+            locateNow({ silentIfFresh: true })
+            startLiveWatch()
+          }
+          status.onchange = () => {
+            if (cancelled) return
+            setPermState(status.state)
+            if (status.state === 'granted') {
+              locateNow({ silentIfFresh: true })
+              startLiveWatch()
+            } else if (status.state === 'denied') {
+              setGps({
+                status: 'error',
+                code: 'denied',
+                message: getLocationUnlockHint(),
+              })
+            }
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setPermState('prompt')
+        })
+    }
+
+    return () => {
+      cancelled = true
+      if (permStatus) permStatus.onchange = null
+      if (watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId)
+      }
+    }
+  }, [locateNow])
+
+  const userId = session?.user.id ?? null
+
+  useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+    const from = monthStart(`${month}-01`)
+    const to = monthEnd(`${month}-01`)
+    tbSupabase
+      .from('attendance_logs')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('work_date', from)
+      .lte('work_date', to)
+      .order('work_date', { ascending: false })
+      .order('check_in_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (!cancelled) setLogs({ rows: data ?? [], error: error ? errorMessage(error) : null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [userId, month, version])
+
+  const workshopPoint = useMemo(() => {
+    if (!config || config.latitude == null || config.longitude == null) return null
+    return { lat: config.latitude, lng: config.longitude }
+  }, [config])
+
+  const zoneStatus = useMemo(() => {
+    if (gps.status !== 'ready' || !workshopPoint || !config) return null
+    return evaluateCheckinZone(
+      workshopPoint,
+      { lat: gps.lat, lng: gps.lng },
+      gps.accuracy,
+      config.allowed_radius_m,
+      config.max_gps_accuracy_m,
+    )
+  }, [gps, workshopPoint, config])
+
+  const monthStats = useMemo(() => {
+    const rows = logs?.rows ?? []
+    const days = new Set(rows.map((r) => r.work_date)).size
+    const regularMinutes = rows.reduce((sum, r) => sum + (r.worked_minutes || 0), 0)
+    const overtimeMinutes = rows.reduce((sum, r) => sum + (r.overtime_minutes || 0), 0)
+    return { days, regularMinutes, overtimeMinutes, totalMinutes: regularMinutes + overtimeMinutes }
+  }, [logs])
+
+  const clearUrlToken = useCallback(() => {
+    if (!urlQrToken) return
+    setSearchParams({}, { replace: true })
+  }, [setSearchParams, urlQrToken])
+
+  // Tiếp nhận mã QR từ link mở ngoài (Camera điện thoại / Zalo)
+  useEffect(() => {
+    if (!urlQrToken) {
+      handledUrlTokenRef.current = null
+      return
+    }
+    if (handledUrlTokenRef.current === urlQrToken) return
+    handledUrlTokenRef.current = urlQrToken
+    pendingTokenRef.current = urlQrToken
+    if (permState === 'granted') {
+      locateNow({ silentIfFresh: true })
+    }
+  }, [locateNow, permState, urlQrToken])
+
+  const executeAutoAttendance = useCallback(
+    async (token: string, fix: GpsReady) => {
+      if (submittingRef.current) return
+      if (!workshopPoint || !config) {
+        pendingTokenRef.current = null
+        clearUrlToken()
+        setFeedback({ ok: false, text: 'Quản lý chưa cài đặt vị trí bản đồ cho xưởng' })
+        return
+      }
+
+      const zone = evaluateCheckinZone(
+        workshopPoint,
+        { lat: fix.lat, lng: fix.lng },
+        fix.accuracy,
+        config.allowed_radius_m,
+        config.max_gps_accuracy_m,
+      )
+      if (!zone.allowed) {
+        pendingTokenRef.current = null
+        clearUrlToken()
+        setFeedback({ ok: false, text: OUT_OF_AREA_MESSAGE })
+        return
+      }
+
+      submittingRef.current = true
+      setSubmitting(true)
+      const { data, error } = await tbSupabase.rpc('submit_qr_attendance', {
+        p_qr_token: token,
+        p_lat: fix.lat,
+        p_lng: fix.lng,
+        p_accuracy_m: fix.accuracy,
+      })
+      submittingRef.current = false
+      setSubmitting(false)
+      pendingTokenRef.current = null
+      clearUrlToken()
+
+      if (error) {
+        setFeedback({ ok: false, text: mapAttendanceErrorMessage(errorMessage(error)) })
+        return
+      }
+
+      const timeText = formatTimeVN(data.timestamp)
+      const msg =
+        data.action === 'check_in'
+          ? `Đã chấm công vào ca lúc ${timeText}`
+          : `Đã chấm công tan ca lúc ${timeText} · Ghi nhận ${formatWorkedMinutes(data.worked_minutes)}`
+
+      toast.success(msg)
+      setFeedback({ ok: true, text: msg })
+      setVersion((v) => v + 1)
+    },
+    [clearUrlToken, config, toast, workshopPoint],
+  )
+
+  // Tự động chấm công ngay khi có cả mã QR hợp lệ + vị trí GPS + cấu hình xưởng (không hỏi xác nhận thêm)
+  useEffect(() => {
+    const token = pendingTokenRef.current
+    if (!token || !config || gps.status !== 'ready') return
+    const timer = window.setTimeout(() => {
+      void executeAutoAttendance(token, gps)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [config, executeAutoAttendance, gps, urlQrToken])
+
+  const handleEnableGpsClick = () => {
+    setFeedback(null)
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((status) => {
+          setPermState(status.state)
+          if (status.state === 'denied') {
+            toast.error('Trình duyệt đang chặn Vị trí. Hãy mở quyền Vị trí theo hướng dẫn rồi bấm Tải lại trang.')
+          }
+        })
+        .catch(() => {})
+    }
+    locateNow({ silentIfFresh: false })
+  }
+
+  const handleToggleScanner = () => {
+    setFeedback(null)
+    setScannerOpen((prev) => {
+      const next = !prev
+      if (next && permState === 'granted') {
+        locateNow({ silentIfFresh: true })
+      }
+      return next
+    })
+  }
+
+  const onScannedCode = useCallback(
+    (rawValue: string) => {
+      const parsed = extractQrToken(rawValue)
+      setScannerOpen(false)
+      if (!parsed) {
+        setFeedback({ ok: false, text: 'Mã QR vừa quét không thuộc xưởng Thiên Bảo Clothes' })
+        return
+      }
+      setFeedback(null)
+
+      const currentGps = gpsRef.current
+      if (currentGps.status === 'ready' && config && workshopPoint) {
+        void executeAutoAttendance(parsed, currentGps)
+        return
+      }
+
+      pendingTokenRef.current = parsed
+      locateNow({ silentIfFresh: true })
+    },
+    [config, executeAutoAttendance, locateNow, workshopPoint],
+  )
+
+  const isGpsBlocked = permState === 'denied' || (gps.status === 'error' && gps.code === 'denied')
+  const isGpsReady = gps.status === 'ready'
+  const isOutOfZone = Boolean(zoneStatus && !zoneStatus.allowed)
+
+  return (
+    <section>
+      <div className="tb-page-head">
+        <div className="tb-page-title-group">
+          <h1>Quét QR chấm công</h1>
+          <p className="tb-page-sub">
+            {config?.workshop_address || 'Xưởng may Thiên Bảo'} · {config?.shift_name || 'Ca làm'}{' '}
+            {config?.shift_start?.slice(0, 5)} đến {config?.shift_end?.slice(0, 5)}
+          </p>
+        </div>
+      </div>
+
+      <div className="tb-checkin-grid">
+        {/* Cột trái: Vị trí -> Quét QR -> Tự động chấm công */}
+        <div className="card tb-qr-card">
+          <div className="tb-card-head">
+            <div>
+              <h2>Chấm công tự động</h2>
+              <p className="tb-card-desc">
+                Bật Vị trí tại xưởng và quét mã QR để ghi nhận Vào ca / Tan ca ngay lập tức
+              </p>
+            </div>
+          </div>
+
+          <div className="form" style={{ flex: 1 }}>
+            {!workshopPoint && (
+              <div className="tb-gps-status warn">
+                <span>Quản lý chưa ghim vị trí bản đồ cho xưởng</span>
+                {isManager && (
+                  <Link to="/qr-setup" className="tb-btn">
+                    Cài đặt vị trí
+                  </Link>
+                )}
+              </div>
+            )}
+
+            {/* Trạng thái quyền & khu vực chấm công */}
+            {isGpsBlocked ? (
+              <div className="tb-gps-status bad">
+                <div style={{ width: '100%' }}>
+                  <strong style={{ display: 'block', marginBottom: 4 }}>Trình duyệt đang tắt quyền Vị trí</strong>
+                  <span style={{ fontSize: 13, lineHeight: 1.45, display: 'block' }}>{getLocationUnlockHint()}</span>
+                </div>
+                <div className="tb-inline-actions">
+                  <button type="button" onClick={handleEnableGpsClick}>
+                    Kiểm tra lại
+                  </button>
+                  <button type="button" className="primary" onClick={() => window.location.reload()}>
+                    Tải lại trang
+                  </button>
+                </div>
+              </div>
+            ) : gps.status === 'locating' ? (
+              <div className="tb-gps-status">
+                <span>Đang kiểm tra vị trí hiện tại…</span>
+                <button type="button" onClick={handleEnableGpsClick}>
+                  Kiểm tra lại
+                </button>
+              </div>
+            ) : gps.status === 'error' ? (
+              <div className="tb-gps-status bad">
+                <span>{gps.message}</span>
+                <button type="button" onClick={handleEnableGpsClick}>
+                  Kiểm tra lại
+                </button>
+              </div>
+            ) : isOutOfZone ? (
+              <div className="tb-gps-status bad">
+                <strong>{OUT_OF_AREA_MESSAGE}</strong>
+                <button type="button" onClick={handleEnableGpsClick}>
+                  Kiểm tra lại
+                </button>
+              </div>
+            ) : gps.status === 'ready' ? (
+              <div className="tb-gps-status ok">
+                <div>
+                  <strong style={{ display: 'block' }}>Đang trong khu vực xưởng</strong>
+                  <span style={{ fontSize: 12.5 }}>
+                    {zoneStatus ? `Cách xưởng ${zoneStatus.meters}m · Quét QR để chấm công ngay` : 'Sẵn sàng quét mã QR'}
+                  </span>
+                </div>
+                <button type="button" onClick={handleEnableGpsClick}>
+                  Làm mới
+                </button>
+              </div>
+            ) : (
+              <div className="tb-gps-status warn">
+                <div>
+                  <strong style={{ display: 'block', marginBottom: 4 }}>Cho phép truy cập Vị trí để chấm công</strong>
+                  <span style={{ fontSize: 12.5 }}>
+                    Bấm nút bên dưới và chọn <strong>Cho phép</strong> khi điện thoại hỏi quyền Vị trí
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Chưa cấp quyền GPS -> hiện nút bật GPS; trong vùng xưởng -> hiện nút mở Camera quét QR (Modal) */}
+            {!isGpsReady && !isGpsBlocked && gps.status !== 'locating' && (
+              <button type="button" className="primary tb-big-btn" onClick={handleEnableGpsClick}>
+                <Icon name="check" size={16} />
+                <span>Bật vị trí chấm công</span>
+              </button>
+            )}
+
+            {isGpsReady && !isOutOfZone && (
+              <button
+                type="button"
+                className="primary tb-big-btn"
+                disabled={submitting}
+                onClick={handleToggleScanner}
+              >
+                <Icon name="qr" size={16} />
+                <span>{submitting ? 'Đang chấm công…' : 'Quét mã QR chấm công'}</span>
+              </button>
+            )}
+
+            {scannerOpen && <QrCameraScanner onDetected={onScannedCode} onClose={() => setScannerOpen(false)} />}
+
+            {feedback && !(isOutOfZone && !feedback.ok && feedback.text === OUT_OF_AREA_MESSAGE) && (
+              <p className={feedback.ok ? 'success' : 'error'} role={feedback.ok ? 'status' : 'alert'}>
+                {feedback.text}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Cột phải: Bảng giờ công cá nhân trong tháng */}
+        <div className="card tb-qr-card">
+          <div className="tb-card-head">
+            <div>
+              <h2>Giờ công của tôi</h2>
+              <p className="tb-card-desc">Tổng hợp ngày đi làm và thời lượng ca đã chốt</p>
+            </div>
+            <label className="tb-inline-field">
+              <span>Tháng</span>
+              <input type="month" value={month} max={todayVN().slice(0, 7)} onChange={(e) => setMonth(e.target.value)} />
+            </label>
+          </div>
+
+          <div className="tb-stats-2">
+            <div className="tb-stat">
+              <span className="tb-stat-label">Số ngày có mặt</span>
+              <span className="tb-stat-value">{monthStats.days} ngày</span>
+            </div>
+            <div className="tb-stat">
+              <span className="tb-stat-label">
+                {monthStats.overtimeMinutes > 0
+                  ? `Tổng giờ công (gồm ${formatWorkedMinutes(monthStats.overtimeMinutes)} tăng ca)`
+                  : 'Tổng giờ công đã chốt'}
+              </span>
+              <span className="tb-stat-value">{formatWorkedMinutes(monthStats.totalMinutes)}</span>
+            </div>
+          </div>
+
+          {!logs ? (
+            <div className="tb-empty">Đang tải lịch sử chấm công…</div>
+          ) : logs.error ? (
+            <p className="error">{logs.error}</p>
+          ) : logs.rows.length === 0 ? (
+            <div className="tb-empty">Chưa có lượt chấm công nào trong tháng {month}</div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ngày</th>
+                    <th>Ca</th>
+                    <th>Vào ca</th>
+                    <th>Tan ca</th>
+                    <th>Giờ công</th>
+                    <th>Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.rows.map((r) => (
+                    <tr key={r.id}>
+                      <td>{formatDate(r.work_date)}</td>
+                      <td className="muted">{r.shift_name || 'Ca chuẩn'}</td>
+                      <td>{formatTimeVN(r.check_in_at)}</td>
+                      <td>
+                        {r.check_out_at ? (
+                          formatTimeVN(r.check_out_at)
+                        ) : (
+                          <span className="badge badge-low">Đang làm</span>
+                        )}
+                      </td>
+                      <td>
+                        <strong>
+                          {r.check_out_at || r.overtime_minutes > 0
+                            ? formatWorkedMinutes((r.worked_minutes || 0) + (r.overtime_minutes || 0))
+                            : '—'}
+                        </strong>
+                        {r.overtime_minutes > 0 && (
+                          <span className="muted" style={{ display: 'block', fontSize: 12 }}>
+                            +{formatWorkedMinutes(r.overtime_minutes)} tăng ca
+                          </span>
+                        )}
+                      </td>
+                      <td className="muted">{r.note ?? ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}

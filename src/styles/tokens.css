@@ -1,0 +1,65 @@
+/* hallmark: made | lucian theme tokens */
+:root {
+  --ux-surface: var(--tb-surface);
+  --ux-surface-2: var(--tb-surface-2);
+  --ux-ink: var(--tb-text-h);
+  --ux-ink-3: var(--tb-muted);
+  --ux-line: var(--tb-border-strong);
+  --ux-line-2: color-mix(in srgb, var(--tb-text-h) 17%, transparent);
+  --ux-accent: var(--tb-accent);
+  --ux-mint: var(--tb-accent-ink);
+  --ux-warn: var(--tb-low-fg);
+  --ux-danger: var(--tb-danger);
+  --ux-shadow-strong: rgba(15, 23, 42, 0.35);
+  --ux-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ux-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --ux-shadow-strong: rgba(0, 0, 0, 0.72);
+  }
+}
+:root[data-theme='dark'] {
+  --ux-shadow-strong: rgba(0, 0, 0, 0.72);
+}
+
+.ux,
+.ux *,
+.ux *::before,
+.ux *::after {
+  box-sizing: border-box;
+}
+.ux {
+  font-family: inherit;
+  color: var(--ux-ink);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.01em;
+  -webkit-tap-highlight-color: transparent;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+:where(.ux) :is(button, input, textarea, select) {
+  font: inherit;
+  color: inherit;
+}
+:where(.ux) button {
+  cursor: pointer;
+}
+.ux :focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 3px;
+}
+.ux [hidden] {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ux,
+  .ux *,
+  .ux *::before,
+  .ux *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
