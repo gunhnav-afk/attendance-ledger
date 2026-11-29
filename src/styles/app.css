@@ -736,6 +736,7 @@ body {
 /* Cards & Symmetrical Grids */
 .tb-root .card {
   background: var(--surface);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--tb-radius-card);
   padding: 24px;
@@ -1065,6 +1066,7 @@ body {
 
 .tb-root .card .tb-stat {
   background: var(--surface-2);
+  color: var(--text);
 }
 
 .tb-root .card .tb-empty {
@@ -1073,6 +1075,7 @@ body {
   align-items: center;
   justify-content: center;
   background: var(--surface-2);
+  color: var(--muted);
 }
 
 @media (max-width: 920px) {

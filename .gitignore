@@ -43,3 +43,6 @@ skills-lock.json
 supabase/*.sql
 !supabase/migrations/*.sql
 supabase/*.json
+
+.vercel
+.env*
