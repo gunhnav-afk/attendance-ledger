@@ -396,8 +396,7 @@ body {
   position: absolute;
   right: 4px;
   top: 50%;
-  translate: 0 -50%;
-  transform: none;
+  transform: translateY(-50%);
   width: 32px;
   height: 32px;
   min-height: 32px;
@@ -414,7 +413,7 @@ body {
 }
 
 .tb-root .password-toggle:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: translateY(-50%) scale(0.95);
 }
 
 .tb-root .date-picker {
