@@ -285,6 +285,7 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
               <TimeInput24h
                 label="Giờ tan ca"
                 allowEmpty
+                placeholder="Chưa tan ca"
                 value={form.checkOut}
                 onChange={(checkOut) => setForm({ ...form, checkOut })}
               />
@@ -723,8 +724,8 @@ function ShiftsManagerTab({
               Đóng
             </button>
           </div>
-          <div className="tb-grid-3">
-            <label>
+          <div className="tb-grid-4">
+            <label className="tb-span-2">
               <span className="tb-field-label">Tên ca</span>
               <input
                 type="text"
@@ -741,25 +742,23 @@ function ShiftsManagerTab({
               <span className="tb-field-label">Giờ tan ca</span>
               <TimeInput24h label="Giờ tan ca" value={endTime} onChange={setEndTime} />
             </div>
-          </div>
 
-          <label className="tb-check">
-            <input type="checkbox" checked={hasBreak} onChange={(e) => setHasBreak(e.target.checked)} />
-            <span>Trừ giờ nghỉ trưa trong ca này</span>
-          </label>
-
-          {hasBreak && (
-            <div className="tb-grid-2">
-              <div className="tb-field">
-                <span className="tb-field-label">Nghỉ trưa từ</span>
-                <TimeInput24h label="Nghỉ trưa từ" value={breakStart} onChange={setBreakStart} />
-              </div>
-              <div className="tb-field">
-                <span className="tb-field-label">Nghỉ trưa đến</span>
-                <TimeInput24h label="Nghỉ trưa đến" value={breakEnd} onChange={setBreakEnd} />
-              </div>
+            <div className="tb-field tb-span-2">
+              <span className="tb-field-label">Nghỉ trưa</span>
+              <label className="tb-toggle-box">
+                <input type="checkbox" checked={hasBreak} onChange={(e) => setHasBreak(e.target.checked)} />
+                <span>Trừ giờ nghỉ trưa trong ca này</span>
+              </label>
             </div>
-          )}
+            <div className="tb-field">
+              <span className="tb-field-label">Nghỉ trưa từ</span>
+              <TimeInput24h label="Nghỉ trưa từ" disabled={!hasBreak} value={breakStart} onChange={setBreakStart} />
+            </div>
+            <div className="tb-field">
+              <span className="tb-field-label">Nghỉ trưa đến</span>
+              <TimeInput24h label="Nghỉ trưa đến" disabled={!hasBreak} value={breakEnd} onChange={setBreakEnd} />
+            </div>
+          </div>
 
           {err && <p className="error">{err}</p>}
           <div className="tb-inline-actions">

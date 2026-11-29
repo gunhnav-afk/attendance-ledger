@@ -252,77 +252,127 @@ body {
   cursor: not-allowed;
 }
 
-.tb-time24 {
-  display: flex;
-  align-items: center;
+/* Time picker (bảng giờ / phút, cùng phong cách DatePicker) */
+.time-picker {
+  position: relative;
   width: 100%;
+}
+
+.tb-root .time-field {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
   height: 40px;
-  padding: 0 12px 0 4px;
+  min-height: 40px;
+  padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--tb-radius-ctrl);
   background: var(--surface-2);
-  font-variant-numeric: tabular-nums;
-  transition: border-color 150ms var(--tb-ease), background-color 150ms var(--tb-ease);
+  color: var(--muted);
+  font-weight: 400;
 }
 
-.tb-time24:focus-within {
+.tb-root .time-field[aria-expanded='true'] {
   background: var(--surface);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.tb-time24 select {
-  -webkit-appearance: none;
-  appearance: none;
-  flex: none;
-  width: auto;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
+.tb-root .time-field:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.time-field-value {
   color: var(--text-h);
   font-size: 14px;
   font-weight: 500;
-  text-align: center;
-  text-align-last: center;
   font-variant-numeric: tabular-nums;
-  box-shadow: none;
+}
+
+.time-field-value.is-empty {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.date-popover.time-popover {
+  width: 296px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.time-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.time-section-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.time-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.tb-root .time-cell {
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.tb-root .time-cell:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text-h);
+}
+
+.tb-root .time-cell.selected,
+.tb-root .time-cell.selected:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.time-foot {
+  justify-content: space-between;
+}
+
+.time-nudge {
+  display: flex;
+  gap: 4px;
+}
+
+/* Checkbox box aligned with 40px controls */
+.tb-root .form label.tb-toggle-box,
+.tb-toggle-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--tb-radius-ctrl);
+  background: var(--surface-2);
+  color: var(--text-h);
+  font-size: 14px;
+  font-weight: 400;
   cursor: pointer;
 }
 
-.tb-time24 select:hover:not(:disabled) {
-  background: var(--accent-soft);
-}
-
-.tb-time24 select:focus {
-  outline: none;
-  background: transparent;
-  box-shadow: none;
-}
-
-.tb-time24 select:focus-visible {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.tb-time24-sep {
-  color: var(--muted);
-  font-weight: 600;
-  user-select: none;
-}
-
-.tb-time24-icon {
-  display: inline-flex;
-  margin-left: auto;
-  padding-left: 8px;
-  color: var(--muted);
-  pointer-events: none;
-}
-
-.tb-time24.is-disabled {
-  opacity: 0.6;
+.tb-span-2 {
+  grid-column: span 2;
 }
 
 /* Month stepper (thay input type=month của trình duyệt) */
@@ -374,16 +424,6 @@ body {
   height: 16px;
   margin: 0;
   accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.tb-root .form label.tb-check,
-.tb-check {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  align-self: flex-start;
   cursor: pointer;
 }
 
