@@ -371,6 +371,19 @@ body {
   cursor: pointer;
 }
 
+.tb-root .form label.tb-check-inline,
+.tb-check-inline {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  cursor: pointer;
+}
+
 .tb-span-2 {
   grid-column: span 2;
 }
@@ -1223,28 +1236,28 @@ body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .tb-grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .tb-grid-4 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .tb-grid-addr {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 180px;
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 @media (max-width: 760px) {
@@ -1260,12 +1273,9 @@ body {
 
 @media (max-width: 520px) {
   .tb-grid-2,
-  .tb-grid-3 {
+  .tb-grid-3,
+  .tb-grid-4 {
     grid-template-columns: 1fr;
-  }
-
-  .tb-grid-4 > label {
-    grid-column: 1 / -1;
   }
 }
 

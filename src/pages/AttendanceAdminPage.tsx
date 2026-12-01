@@ -385,13 +385,13 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                 value={form.checkOut}
                 onChange={(checkOut) => setForm({ ...form, checkOut })}
               />
-              <label>
+              <label className="tb-check-inline">
                 <input
                   type="checkbox"
                   checked={form.checkOutNextDay}
                   onChange={(e) => setForm({ ...form, checkOutNextDay: e.target.checked })}
                 />
-                Ngày hôm sau
+                <span>Ngày hôm sau</span>
               </label>
             </div>
           </div>
