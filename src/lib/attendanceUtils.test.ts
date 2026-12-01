@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildAddressFallbackQueries,
   evaluateCheckinZone,
   extractQrToken,
   formatWorkedMinutes,
@@ -97,6 +98,15 @@ describe('haversineMeters & giờ công', () => {
     const pointAt = (meters: number) => ({ ...workshop, lat: workshop.lat + meters / 111_195 })
     expect(evaluateCheckinZone(workshop, pointAt(9.9), 3, 10, 200)).toMatchObject({ meters: 10, allowed: true })
     expect(evaluateCheckinZone(workshop, pointAt(10.1), 3, 10, 200)).toMatchObject({ meters: 10, allowed: false })
+  })
+
+  it('tạo danh sách truy vấn thu gọn dần cho địa chỉ chi tiết', () => {
+    expect(buildAddressFallbackQueries('13/4 ấp Đông Lân, Bà Điểm, Hóc Môn, Hồ Chí Minh, Việt Nam')).toEqual([
+      '13/4 ấp Đông Lân, Bà Điểm, Hóc Môn, Hồ Chí Minh, Việt Nam',
+      'Bà Điểm, Hóc Môn, Hồ Chí Minh, Việt Nam',
+      'Hóc Môn, Hồ Chí Minh, Việt Nam',
+      'Hồ Chí Minh, Việt Nam',
+    ])
   })
 
   it('kiểm tra SĐT hợp lệ và điều kiện bắt buộc bổ sung hồ sơ nhân viên', () => {

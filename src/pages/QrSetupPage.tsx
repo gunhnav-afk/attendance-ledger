@@ -7,6 +7,7 @@ import { Icon } from '../components/Icon'
 import { APP_BRAND, getAppOrigin } from '../lib/brand'
 import { errorMessage } from '../lib/format'
 import {
+  buildAddressFallbackQueries,
   isValidLatLng,
   parseGoogleMapInput,
   type GeoPoint,
@@ -134,20 +135,44 @@ export function QrSetupPage() {
 
     setSearching(true)
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=5&accept-language=vi&q=${encodeURIComponent(q)}`
-      const resp = await fetch(url)
-      const items = (await resp.json()) as SearchPlace[]
-      if (!Array.isArray(items) || items.length === 0) {
+      const queries = buildAddressFallbackQueries(q)
+      let items: SearchPlace[] = []
+      let matchedFallback = false
+
+      for (let i = 0; i < queries.length; i += 1) {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=5&accept-language=vi&q=${encodeURIComponent(queries[i])}`
+        const resp = await fetch(url)
+        const data = (await resp.json()) as SearchPlace[]
+        if (Array.isArray(data) && data.length > 0) {
+          items = data
+          matchedFallback = i > 0
+          break
+        }
+      }
+
+      if (items.length === 0) {
         setMsg({
           ok: false,
-          text: 'Không tìm thấy địa chỉ này. Hãy thử gõ tên đường kèm quận/huyện hoặc bấm trực tiếp lên bản đồ.',
+          text: 'Không tìm thấy địa chỉ này. Hãy thử gõ tên đường kèm quận/huyện, dán link Google Maps hoặc bấm trực tiếp lên bản đồ.',
         })
       } else if (items.length === 1) {
         const pt = { lat: Number(Number(items[0].lat).toFixed(6)), lng: Number(Number(items[0].lon).toFixed(6)) }
         setPoint(pt)
         if (!address.trim()) setAddress(items[0].display_name.split(',').slice(0, 3).join(',').trim())
+        if (matchedFallback) {
+          setMsg({
+            ok: true,
+            text: 'Không thấy số nhà chính xác; đã đưa bản đồ về khu vực gần nhất. Hãy kéo ghim hoặc dán link Google Maps để chính xác hơn.',
+          })
+        }
       } else {
         setSearchResults(items)
+        if (matchedFallback) {
+          setMsg({
+            ok: true,
+            text: 'Không thấy số nhà chính xác; hãy chọn khu vực gần nhất bên dưới rồi kéo ghim hoặc dán link Google Maps.',
+          })
+        }
       }
     } catch {
       setMsg({ ok: false, text: 'Không tra cứu được tự động. Bạn hãy kéo và bấm trực tiếp lên bản đồ bên dưới.' })

@@ -73,6 +73,21 @@ export function googleMapsExternalUrl(point?: GeoPoint | null): string {
   return `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lng}`
 }
 
+// Tạo danh sách truy vấn thu gọn dần theo dấu phẩy khi địa chỉ chi tiết (số nhà/ấp) không có trên OSM
+export function buildAddressFallbackQueries(query: string): string[] {
+  const parts = query
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+  if (parts.length <= 1) return parts
+  const queries: string[] = []
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const candidate = parts.slice(i).join(', ')
+    if (candidate) queries.push(candidate)
+  }
+  return queries
+}
+
 // Đổi phút tổng sang chuỗi dễ đọc: 510 -> "8h30p", 480 -> "8h", 45 -> "45p"
 export function formatWorkedMinutes(minutes: number): string {
   const safe = Math.max(0, Math.round(minutes))
