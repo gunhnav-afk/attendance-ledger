@@ -25,10 +25,8 @@ graphify-out
 *.sw?
 
 # Env & Secrets (Harness model)
-.env
-.env.*
+.env*
 !.env.example
-.env.local
 
 # Local Harness configs & agent memories
 CLAUDE.local.md
@@ -45,5 +43,4 @@ supabase/*.sql
 supabase/*.json
 
 .vercel
-.env*
 supabase/.temp

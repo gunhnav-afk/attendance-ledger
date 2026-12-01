@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { DEFAULT_MASTER_ADMIN_EMAIL } from '../lib/brand'
 import { tbSupabase } from '../lib/supabase'
 import { TbAuthContext, type TbAuthState } from '../lib/auth'
 import type { TbProfile } from '../lib/types'
-
-const MASTER_EMAIL = (import.meta.env.VITE_MASTER_ADMIN_EMAIL || DEFAULT_MASTER_ADMIN_EMAIL).trim().toLowerCase()
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
@@ -86,11 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(() => setProfileVersion((v) => v + 1), [])
 
-  const isSuperAdmin =
-    ((profile?.role === 'super_admin' ||
-      (Boolean(MASTER_EMAIL) && profile?.email?.toLowerCase() === MASTER_EMAIL)) &&
-      profile?.status === 'approved') ||
-    false
+  const isSuperAdmin = profile?.role === 'super_admin' && profile.status === 'approved'
 
   const isManager =
     isSuperAdmin || (profile?.role === 'manager' && profile?.status === 'approved') || false

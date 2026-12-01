@@ -1,6 +1,5 @@
 export const APP_BRAND = (import.meta.env.VITE_APP_NAME || 'Quản lý chấm công').trim()
 export const APP_SUBTITLE = (import.meta.env.VITE_APP_SUBTITLE || 'Điểm danh QR & GPS').trim()
-export const DEFAULT_MASTER_ADMIN_EMAIL = 'hungng28900@gmail.com'
 
 const RETURN_URL_KEY = 'attendance-ledger.return-to'
 

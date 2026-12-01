@@ -7,7 +7,6 @@ import { Icon } from '../components/Icon'
 import { APP_BRAND, getAppOrigin } from '../lib/brand'
 import { errorMessage } from '../lib/format'
 import {
-  currentIsoTimestamp,
   isValidLatLng,
   parseGoogleMapInput,
   type GeoPoint,
@@ -17,9 +16,10 @@ import { useWorkshop } from '../lib/workshop'
 import { printQrPoster, renderQrPosterPng } from '../lib/qrPoster'
 import { InteractiveMapPicker } from '../components/InteractiveMapPicker'
 import { TimeInput24h } from '../components/TimeInput24h'
-import type { TbWorkshopSettings } from '../lib/types'
+import type { TbWorkshopSettings, TbWorkshopShift } from '../lib/types'
 
 type SearchPlace = { display_name: string; lat: string; lon: string }
+type ShiftTimes = Pick<TbWorkshopShift, 'start_time' | 'end_time' | 'break_start' | 'break_end'>
 
 const RADIUS_PRESETS = ['50', '100', '150', '200', '300', '500']
 
@@ -38,7 +38,6 @@ export function QrSetupPage() {
   const [searchResults, setSearchResults] = useState<SearchPlace[]>([])
   const [point, setPointState] = useState<GeoPoint | null>(null)
   const [radius, setRadius] = useState('100')
-  const [maxAccuracy, setMaxAccuracy] = useState(200)
   const [shiftStart, setShiftStart] = useState('07:30')
   const [shiftEnd, setShiftEnd] = useState('17:00')
   const [breakStart, setBreakStart] = useState('11:30')
@@ -50,7 +49,7 @@ export function QrSetupPage() {
   const [locating, setLocating] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
-  const applyRow = useCallback((row: TbWorkshopSettings) => {
+  const applyRow = useCallback((row: TbWorkshopSettings, shift?: ShiftTimes | null) => {
     setSettings(row)
     setAddress(row.workshop_address ?? '')
     if (row.latitude != null && row.longitude != null && isValidLatLng(row.latitude, row.longitude)) {
@@ -59,26 +58,24 @@ export function QrSetupPage() {
       setPointState(null)
     }
     setRadius(String(row.allowed_radius_m || 100))
-    setMaxAccuracy(row.max_gps_accuracy_m || 200)
-    setShiftStart(row.shift_start.slice(0, 5))
-    setShiftEnd(row.shift_end.slice(0, 5))
-    setBreakStart(row.break_start.slice(0, 5))
-    setBreakEnd(row.break_end.slice(0, 5))
+    setShiftStart((shift?.start_time ?? row.shift_start).slice(0, 5))
+    setShiftEnd((shift?.end_time ?? row.shift_end).slice(0, 5))
+    setBreakStart((shift ? shift.break_start : row.break_start)?.slice(0, 5) ?? '')
+    setBreakEnd((shift ? shift.break_end : row.break_end)?.slice(0, 5) ?? '')
   }, [])
 
   useEffect(() => {
     let cancelled = false
-    tbSupabase
-      .from('workshop_settings')
-      .select('*')
-      .eq('id', 1)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (cancelled) return
-        if (error) setLoadError(errorMessage(error))
-        else if (data) applyRow(data)
-        setLoadedOnce(true)
-      })
+    Promise.all([
+      tbSupabase.from('workshop_settings').select('*').eq('id', 1).maybeSingle(),
+      tbSupabase.from('workshop_shifts').select('start_time,end_time,break_start,break_end')
+        .eq('is_default', true).order('created_at').order('id').limit(1).maybeSingle(),
+    ]).then(([{ data, error }, { data: shift, error: shiftError }]) => {
+      if (cancelled) return
+      if (error || shiftError) setLoadError(errorMessage(error || shiftError))
+      else if (data) applyRow(data, shift)
+      setLoadedOnce(true)
+    })
     return () => {
       cancelled = true
     }
@@ -187,43 +184,39 @@ export function QrSetupPage() {
       setMsg({ ok: false, text: 'Vui lòng bấm chọn vị trí xưởng trên bản đồ trước khi lưu' })
       return
     }
-    const r = Number(radius) || 100
+    const r = Number(radius)
+    if (!Number.isInteger(r) || r < 20 || r > 2000) {
+      setMsg({ ok: false, text: 'Bán kính chấm công phải từ 20 đến 2000 m' })
+      return
+    }
+    if (Boolean(breakStart) !== Boolean(breakEnd) || (breakStart && breakEnd <= breakStart)) {
+      setMsg({ ok: false, text: 'Nhập đủ hai mốc giờ nghỉ và giờ kết thúc phải sau giờ bắt đầu' })
+      return
+    }
 
     setSaving(true)
-    const { data, error } = await tbSupabase
-      .from('workshop_settings')
-      .upsert({
-        id: 1,
-        workshop_address: address.trim() || config?.workshop_address || APP_BRAND,
-        latitude: point.lat,
-        longitude: point.lng,
-        allowed_radius_m: Math.round(r),
-        max_gps_accuracy_m: Math.max(100, Math.round(maxAccuracy)),
-        shift_start: shiftStart,
-        shift_end: shiftEnd,
-        break_start: breakStart,
-        break_end: breakEnd,
-        updated_at: currentIsoTimestamp(),
-      })
-      .select('*')
-      .single()
+    const { data, error } = await tbSupabase.rpc('save_workshop_settings', {
+      p_address: address.trim() || config?.workshop_address || APP_BRAND,
+      p_latitude: point.lat,
+      p_longitude: point.lng,
+      p_radius: r,
+      p_shift_start: shiftStart,
+      p_shift_end: shiftEnd,
+      p_break_start: breakStart || null,
+      p_break_end: breakEnd || null,
+    })
     setSaving(false)
 
     if (error) {
       setMsg({ ok: false, text: errorMessage(error) })
       return
     }
-    await tbSupabase
-      .from('workshop_shifts')
-      .update({
-        start_time: shiftStart,
-        end_time: shiftEnd,
-        break_start: breakStart || null,
-        break_end: breakEnd || null,
-      })
-      .eq('is_default', true)
-
-    applyRow(data)
+    applyRow(data, {
+      start_time: shiftStart,
+      end_time: shiftEnd,
+      break_start: breakStart || null,
+      break_end: breakEnd || null,
+    })
     reload()
     toast.success('Đã lưu vị trí xưởng và giờ làm việc')
   }
@@ -424,11 +417,11 @@ export function QrSetupPage() {
               </div>
               <div className="tb-field">
                 <span className="tb-field-label">Nghỉ trưa từ</span>
-                <TimeInput24h label="Nghỉ trưa từ" value={breakStart} onChange={setBreakStart} />
+                <TimeInput24h label="Nghỉ trưa từ" value={breakStart} onChange={setBreakStart} allowEmpty />
               </div>
               <div className="tb-field">
                 <span className="tb-field-label">Nghỉ trưa đến</span>
-                <TimeInput24h label="Nghỉ trưa đến" value={breakEnd} onChange={setBreakEnd} />
+                <TimeInput24h label="Nghỉ trưa đến" value={breakEnd} onChange={setBreakEnd} allowEmpty />
               </div>
             </div>
 

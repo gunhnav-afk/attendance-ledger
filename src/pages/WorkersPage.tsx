@@ -135,7 +135,7 @@ export function WorkersPage() {
 
     setCreating(true)
     try {
-      const res = await invokeTbAdminUsers({
+      await invokeTbAdminUsers({
         action: 'create',
         full_name: fullName,
         email,
@@ -144,17 +144,8 @@ export function WorkersPage() {
         department: createForm.department,
         worker_code: createForm.workerCode.trim() || null,
         phone: createForm.phone.trim() || null,
+        shift_id: createForm.shiftId || null,
       })
-      if (res.user_id && createForm.shiftId) {
-        await tbSupabase.rpc('workshop_approve_user', {
-          p_user_id: res.user_id,
-          p_role: createForm.role,
-          p_department: createForm.department,
-          p_worker_code: createForm.workerCode.trim() || null,
-          p_phone: createForm.phone.trim() || null,
-          p_shift_id: createForm.shiftId,
-        })
-      }
       toast.success(`Đã tạo tài khoản cho ${fullName}`)
       setCreateForm({
         fullName: '',

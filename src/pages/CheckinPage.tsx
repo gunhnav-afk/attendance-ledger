@@ -14,6 +14,7 @@ import { MonthInput } from '../components/MonthInput'
 import { tbSupabase } from '../lib/supabase'
 import { useTbAuth } from '../lib/auth'
 import { useWorkshop } from '../lib/workshop'
+import { fetchAllRows } from '../lib/fetchAllRows'
 import type { TbAttendanceLog, TbAttendanceToday } from '../lib/types'
 import { describeScanResult, formatTimeVN, type ScanFeedback as Feedback } from '../lib/scanResult'
 import { QrCameraScanner } from '../components/QrCameraScanner'
@@ -261,7 +262,7 @@ export function CheckinPage() {
     let cancelled = false
     const from = monthStart(`${month}-01`)
     const to = monthEnd(`${month}-01`)
-    tbSupabase
+    fetchAllRows((start, end) => tbSupabase
       .from('attendance_logs')
       .select('*')
       .eq('user_id', userId)
@@ -269,6 +270,8 @@ export function CheckinPage() {
       .lte('work_date', to)
       .order('work_date', { ascending: false })
       .order('check_in_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(start, end))
       .then(({ data, error }) => {
         if (!cancelled) setLogs({ rows: data ?? [], error: error ? errorMessage(error) : null })
       })
@@ -280,11 +283,20 @@ export function CheckinPage() {
   useEffect(() => {
     if (!userId) return
     let cancelled = false
-    tbSupabase.rpc('get_my_attendance_today').then(({ data }) => {
-      if (!cancelled && data) setToday(data)
-    })
+    let requestNumber = 0
+    const refreshToday = async () => {
+      if (document.visibilityState !== 'visible') return
+      const request = ++requestNumber
+      const { data, error } = await tbSupabase.rpc('get_my_attendance_today')
+      if (!cancelled && request === requestNumber) setToday(error ? null : data)
+    }
+    void refreshToday()
+    const interval = window.setInterval(refreshToday, 60_000)
+    document.addEventListener('visibilitychange', refreshToday)
     return () => {
       cancelled = true
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', refreshToday)
     }
   }, [userId, version])
 
@@ -355,46 +367,51 @@ export function CheckinPage() {
         return
       }
 
-      const send = async (early: boolean) => {
-        submittingRef.current = true
-        setSubmitting(true)
-        const res = await tbSupabase.rpc('submit_qr_attendance', {
+      const send = (attendanceId?: string) =>
+        tbSupabase.rpc('submit_qr_attendance', {
           p_qr_token: token,
           p_lat: fix.lat,
           p_lng: fix.lng,
           p_accuracy_m: fix.accuracy,
-          p_confirm_early: early,
+          ...(attendanceId ? { p_confirm_early: true, p_expected_attendance_id: attendanceId } : {}),
         })
-        submittingRef.current = false
-        setSubmitting(false)
-        return res
-      }
 
-      let { data, error } = await send(false)
-      pendingTokenRef.current = null
-      clearUrlToken()
+      submittingRef.current = true
+      setSubmitting(true)
+      try {
+        let { data, error } = await send()
+        pendingTokenRef.current = null
+        clearUrlToken()
 
-      if (!error && data?.action === 'confirm_early') {
-        const ok = await confirm({
-          title: 'Xác nhận về sớm',
-          message: `${data.shift_name || 'Ca làm'} kết thúc lúc ${data.shift_end}. Bạn muốn tan ca sớm lúc ${formatTimeVN(currentIsoNow())}?`,
-          confirmText: 'Xác nhận về sớm',
-          cancelText: 'Ở lại làm tiếp',
-        })
-        if (!ok) {
-          setFeedback({ tone: 'info', text: 'Bạn vẫn đang trong ca. Quét lại mã QR khi tan ca.' })
+        if (!error && data?.action === 'confirm_early') {
+          const ok = await confirm({
+            title: 'Xác nhận về sớm',
+            message: `${data.shift_name || 'Ca làm'} kết thúc lúc ${data.shift_end}. Bạn muốn tan ca sớm lúc ${formatTimeVN(currentIsoNow())}?`,
+            confirmText: 'Xác nhận về sớm',
+            cancelText: 'Ở lại làm tiếp',
+          })
+          if (!ok) {
+            setFeedback({ tone: 'info', text: 'Bạn vẫn đang trong ca. Quét lại mã QR khi tan ca.' })
+            return
+          }
+          ;({ data, error } = await send(data.id))
+        }
+
+        if (error || !data) {
+          setFeedback({ tone: 'error', text: mapAttendanceErrorMessage(errorMessage(error)) })
           return
         }
-        ;({ data, error } = await send(true))
-      }
 
-      if (error || !data) {
+        setFeedback(describeScanResult(data))
+        setVersion((v) => v + 1)
+      } catch (error) {
+        pendingTokenRef.current = null
+        clearUrlToken()
         setFeedback({ tone: 'error', text: mapAttendanceErrorMessage(errorMessage(error)) })
-        return
+      } finally {
+        submittingRef.current = false
+        setSubmitting(false)
       }
-
-      setFeedback(describeScanResult(data))
-      setVersion((v) => v + 1)
     },
     [clearUrlToken, config, confirm, workshopPoint],
   )

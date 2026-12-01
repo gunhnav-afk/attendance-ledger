@@ -119,11 +119,11 @@ export function evaluateCheckinZone(
   allowedRadiusM: number,
   maxAccuracyM: number,
 ): { allowed: boolean; meters: number; reason: 'ok' | 'out_of_area' } {
-  const meters = Math.round(haversineMeters(workshop, current))
-  const allowed = meters <= allowedRadiusM && accuracyMeters <= maxAccuracyM
+  const distance = haversineMeters(workshop, current)
+  const allowed = distance <= allowedRadiusM && accuracyMeters >= 0 && accuracyMeters <= maxAccuracyM
   return {
     allowed,
-    meters,
+    meters: Math.round(distance),
     reason: allowed ? 'ok' : 'out_of_area',
   }
 }

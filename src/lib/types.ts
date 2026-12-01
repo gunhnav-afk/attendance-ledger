@@ -81,6 +81,8 @@ export type TbAttendanceLog = {
   adjusted_by: string | null
   grant_id?: string | null
   is_overtime?: boolean
+  sewing_standard?: boolean | null
+  overtime_override_minutes?: number | null
   left_early?: boolean
   created_at: string
 }
@@ -153,6 +155,7 @@ export type TbQrAttendanceResult = {
   timestamp: string | null
   distance_m?: number
   worked_minutes?: number
+  overtime_minutes?: number
   is_overtime?: boolean
   left_early?: boolean
   shift_name?: string | null
@@ -231,6 +234,19 @@ export type ThienBaoDatabase = {
       is_approved_member: { Args: Record<never, never>; Returns: boolean }
       get_workshop_public_config: { Args: Record<never, never>; Returns: TbPublicConfig }
       rotate_workshop_qr: { Args: Record<never, never>; Returns: string }
+      save_workshop_settings: {
+        Args: {
+          p_address: string
+          p_latitude: number
+          p_longitude: number
+          p_radius: number
+          p_shift_start: string
+          p_shift_end: string
+          p_break_start: string | null
+          p_break_end: string | null
+        }
+        Returns: TbWorkshopSettings
+      }
       submit_qr_attendance: {
         Args: {
           p_qr_token: string
@@ -238,6 +254,7 @@ export type ThienBaoDatabase = {
           p_lng: number
           p_accuracy_m?: number | null
           p_confirm_early?: boolean
+          p_expected_attendance_id?: string
         }
         Returns: TbQrAttendanceResult
       }
@@ -262,7 +279,7 @@ export type ThienBaoDatabase = {
           p_check_out_at: string | null
           p_note: string | null
           p_shift_id?: string | null
-          p_overtime_minutes?: number
+          p_overtime_minutes?: number | null
         }
         Returns: string
       }

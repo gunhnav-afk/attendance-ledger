@@ -18,6 +18,7 @@ type Body =
       department?: string;
       worker_code?: string | null;
       phone?: string | null;
+      shift_id?: string | null;
     }
   | { action: "set_password"; user_id: string; password: string };
 
@@ -114,6 +115,7 @@ Deno.serve(async (req: Request) => {
     p_department: department,
     p_worker_code: body.worker_code ?? null,
     p_phone: body.phone ?? null,
+    p_shift_id: body.shift_id ?? null,
   });
 
   if (approveErr) {

@@ -6,6 +6,7 @@ import { errorMessage, formatAmount, formatDate, todayVN } from '../lib/format'
 import { currentIsoTimestamp } from '../lib/attendanceUtils'
 import { tbSupabase } from '../lib/supabase'
 import { useWorkshop } from '../lib/workshop'
+import { fetchAllRows } from '../lib/fetchAllRows'
 import type { TbOrderStatus, TbProductionOrder } from '../lib/types'
 
 const STATUS_META: Record<TbOrderStatus, { label: string; badge: string }> = {
@@ -59,11 +60,13 @@ export function OrdersPage() {
 
   useEffect(() => {
     let cancelled = false
-    tbSupabase
+    fetchAllRows((from, to) => tbSupabase
       .from('production_orders')
       .select('*')
       .order('received_date', { ascending: false })
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to))
       .then(({ data, error }) => {
         if (!cancelled) setOrders({ rows: data ?? [], error: error ? errorMessage(error) : null })
       })
@@ -135,7 +138,7 @@ export function OrdersPage() {
       style_name: style,
       customer_name: draft.customerName.trim() || null,
       planned_qty: planned,
-      completed_qty: completed,
+      completed_qty: draft.status === 'completed' ? Math.max(completed, planned) : completed,
       status: draft.status,
       received_date: draft.receivedDate,
       due_date: draft.dueDate || null,

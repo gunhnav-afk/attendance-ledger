@@ -23,6 +23,13 @@ describe('describeScanResult', () => {
     )
   })
 
+  it('tan ca của thợ may hiển thị riêng giờ chính và tăng ca', () => {
+    const result = describeScanResult({
+      id: '1', action: 'check_out', timestamp: '2026-11-29T14:00:00Z', worked_minutes: 480, overtime_minutes: 210,
+    })
+    expect(result.text).toBe('Đã chấm công tan ca lúc 21:00 · 8h ca chính + 3h30p tăng ca')
+  })
+
   it('đã vào ca / đã xong ca chỉ là thông tin, không báo đợi 2 phút', () => {
     const inShift = describeScanResult({ id: '1', action: 'already_in', timestamp: at })
     const done = describeScanResult({ id: '1', action: 'completed', timestamp: at })

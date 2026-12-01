@@ -7,7 +7,8 @@ import { DatePicker } from '../components/DatePicker'
 import { MonthInput } from '../components/MonthInput'
 import { Icon } from '../components/Icon'
 import { TimeInput24h } from '../components/TimeInput24h'
-import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
+import { addDays, errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
+import { fetchAllRows } from '../lib/fetchAllRows'
 import { formatWorkedMinutes, minutesToHours } from '../lib/attendanceUtils'
 import { tbSupabase } from '../lib/supabase'
 import { useWorkshop } from '../lib/workshop'
@@ -35,6 +36,20 @@ function buildVnIso(dateStr: string, hhmm: string): string {
   return `${dateStr}T${hhmm}:00+07:00`
 }
 
+const isOvernight = (shift: TbWorkshopShift | null | undefined) =>
+  Boolean(shift && shift.end_time <= shift.start_time)
+
+function manualShiftTimes(department: string | undefined, shift: TbWorkshopShift | null | undefined) {
+  if (department === 'May' && (!shift || shift.is_default)) {
+    return { checkIn: '08:00', checkOut: '17:00', checkOutNextDay: false }
+  }
+  return {
+    checkIn: shift?.start_time.slice(0, 5) ?? '07:30',
+    checkOut: shift?.end_time.slice(0, 5) ?? '17:00',
+    checkOutNextDay: isOvernight(shift),
+  }
+}
+
 function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: TbWorkshopShift[] }) {
   const toast = useToast()
   const confirm = useConfirm()
@@ -43,13 +58,15 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
   const [rows, setRows] = useState<{ list: TbAttendanceLog[]; error: string | null } | null>(null)
   const [version, setVersion] = useState(0)
   const [showManual, setShowManual] = useState(false)
-  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingRow, setEditingRow] = useState<TbAttendanceLog | null>(null)
+  const editingId = editingRow?.id ?? null
   const [form, setForm] = useState({
     userId: '',
     shiftId: '',
     checkIn: '07:30',
     checkOut: '17:00',
-    overtimeMinutes: '0',
+    checkOutNextDay: false,
+    overtimeMinutes: '',
     note: '',
   })
   const [saving, setSaving] = useState(false)
@@ -60,15 +77,17 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
 
   const staffMap = useMemo(() => new Map(staff.map((s) => [s.user_id, s])), [staff])
   const approvedStaff = useMemo(() => staff.filter((s) => s.status === 'approved'), [staff])
-  const defaultShift = useMemo(() => shifts.find((s) => s.is_default) ?? shifts[0] ?? null, [shifts])
+  const defaultShift = useMemo(() => shifts.find((s) => s.is_default) ?? null, [shifts])
 
   useEffect(() => {
     let cancelled = false
-    tbSupabase
+    fetchAllRows((from, to) => tbSupabase
       .from('attendance_logs')
       .select('*')
       .eq('work_date', date)
       .order('check_in_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to))
       .then(({ data, error }) => {
         if (!cancelled) setRows({ list: data ?? [], error: error ? errorMessage(error) : null })
       })
@@ -79,11 +98,13 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
 
   useEffect(() => {
     let cancelled = false
-    tbSupabase
+    fetchAllRows((from, to) => tbSupabase
       .from('attendance_grants')
       .select('*')
       .eq('work_date', date)
       .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to))
       .then(({ data }) => {
         if (!cancelled) setGrants(data ?? [])
       })
@@ -138,14 +159,13 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
   const startNewManual = () => {
     const firstWorker = approvedStaff[0]
     const shift = shifts.find((s) => s.id === firstWorker?.shift_id) ?? defaultShift
-    setEditingId(null)
+    setEditingRow(null)
     setFormError(null)
     setForm({
       userId: firstWorker?.user_id ?? '',
       shiftId: shift?.id ?? '',
-      checkIn: shift ? shift.start_time.slice(0, 5) : '07:30',
-      checkOut: shift ? shift.end_time.slice(0, 5) : '17:00',
-      overtimeMinutes: '0',
+      ...manualShiftTimes(firstWorker?.department, shift),
+      overtimeMinutes: '',
       note: '',
     })
     setShowManual(true)
@@ -153,14 +173,17 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
 
   const startEditRow = (r: TbAttendanceLog, focusOvertime = false) => {
     const personShiftId = r.shift_id ?? staffMap.get(r.user_id)?.shift_id ?? defaultShift?.id ?? ''
-    setEditingId(r.id)
+    const savedOvertime = r.sewing_standard ? r.overtime_override_minutes : r.overtime_minutes || null
+    const overtimeMinutes = focusOvertime ? r.overtime_minutes || 60 : savedOvertime
+    setEditingRow(r)
     setFormError(null)
     setForm({
       userId: r.user_id,
       shiftId: personShiftId,
       checkIn: formatTimeInputVN(r.check_in_at) || '07:30',
       checkOut: formatTimeInputVN(r.check_out_at),
-      overtimeMinutes: String(focusOvertime && !r.overtime_minutes ? 60 : r.overtime_minutes || 0),
+      checkOutNextDay: Boolean(r.check_out_at && new Date(r.check_out_at) >= new Date(buildVnIso(addDays(r.work_date, 1), '00:00'))),
+      overtimeMinutes: String(overtimeMinutes ?? ''),
       note: r.note ?? '',
     })
     setShowManual(true)
@@ -173,21 +196,18 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
     setForm((prev) => ({
       ...prev,
       userId,
-      shiftId: shift?.id ?? prev.shiftId,
-      ...(editingId || !shift
-        ? {}
-        : { checkIn: shift.start_time.slice(0, 5), checkOut: shift.end_time.slice(0, 5) }),
+      shiftId: shift?.id ?? '',
+      ...(editingId ? {} : manualShiftTimes(worker?.department, shift)),
     }))
   }
 
   const onSelectShift = (shiftId: string) => {
-    const shift = shifts.find((s) => s.id === shiftId)
+    const worker = staffMap.get(form.userId)
+    const shift = shifts.find((s) => s.id === (shiftId || worker?.shift_id)) ?? defaultShift
     setForm((prev) => ({
       ...prev,
       shiftId,
-      ...(editingId || !shift
-        ? {}
-        : { checkIn: shift.start_time.slice(0, 5), checkOut: shift.end_time.slice(0, 5) }),
+      ...(editingId ? {} : manualShiftTimes(worker?.department, shift)),
     }))
   }
 
@@ -196,13 +216,22 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
     if (!form.userId) return setFormError('Chọn nhân viên cần ghi công')
     if (!form.checkIn) return setFormError('Nhập giờ vào ca')
 
-    const checkInIso = buildVnIso(date, form.checkIn)
-    const checkOutIso = form.checkOut ? buildVnIso(date, form.checkOut) : null
-    if (checkOutIso && checkOutIso <= checkInIso) {
+    const checkInIso = editingRow && form.checkIn === formatTimeInputVN(editingRow.check_in_at)
+      ? editingRow.check_in_at
+      : buildVnIso(date, form.checkIn)
+    const checkOutDate = form.checkOutNextDay ? addDays(date, 1) : date
+    let checkOutIso = form.checkOut ? buildVnIso(checkOutDate, form.checkOut) : null
+    if (editingRow?.check_out_at && checkOutIso
+      && Math.floor(Date.parse(checkOutIso) / 60_000) === Math.floor(Date.parse(editingRow.check_out_at) / 60_000)) {
+      checkOutIso = editingRow.check_out_at
+    }
+    if (checkOutIso && Date.parse(checkOutIso) <= Date.parse(checkInIso)) {
       return setFormError('Giờ tan ca phải sau giờ vào ca')
     }
-    const otMin = Math.max(0, Math.round(Number(form.overtimeMinutes) || 0))
-    if (otMin > 1440) return setFormError('Số phút tăng ca tối đa 1440 phút')
+    const otMin = form.overtimeMinutes === '' ? null : Number(form.overtimeMinutes)
+    if (otMin !== null && (!Number.isInteger(otMin) || otMin < 0 || otMin > 1440)) {
+      return setFormError('Nhập số phút tăng ca từ 0 đến 1440')
+    }
 
     setSaving(true)
     const { error } = await tbSupabase.rpc('admin_upsert_attendance', {
@@ -220,7 +249,7 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
 
     toast.success(editingId ? 'Đã cập nhật giờ công và tăng ca' : 'Đã thêm chấm công bù')
     setShowManual(false)
-    setEditingId(null)
+    setEditingRow(null)
     setVersion((v) => v + 1)
   }
 
@@ -275,7 +304,14 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
       <div className="tb-toolbar">
         <div className="tb-inline-actions">
           <div style={{ width: 210 }}>
-            <DatePicker label="Ngày chấm công" value={date} max={todayVN()} onChange={setDate} />
+            <DatePicker label="Ngày chấm công" value={date} onChange={(value) => {
+              setDate(value)
+              setRows(null)
+              setGrants([])
+              setShowManual(false)
+              setEditingRow(null)
+              setGrantForm(null)
+            }} />
           </div>
           <button type="button" onClick={() => setVersion((v) => v + 1)}>
             Làm mới
@@ -294,7 +330,7 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
               <span>Phân công ca / Tăng ca</span>
             </button>
           )}
-          <button type="button" className="primary" onClick={startNewManual}>
+          <button type="button" className="primary" onClick={startNewManual} disabled={date > todayVN()}>
             <span>Chấm công bù / Tăng ca</span>
           </button>
         </div>
@@ -313,7 +349,7 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
           <div className="tb-grid-4">
             <label>
               <span className="tb-field-label">Nhân viên</span>
-              <select value={form.userId} onChange={(e) => onSelectWorker(e.target.value)}>
+              <select value={form.userId} disabled={Boolean(editingRow?.grant_id)} onChange={(e) => onSelectWorker(e.target.value)}>
                 <option value="">Chọn nhân viên</option>
                 {approvedStaff.map((s) => (
                   <option key={s.user_id} value={s.user_id}>
@@ -324,13 +360,12 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
             </label>
             <label>
               <span className="tb-field-label">Ca làm việc</span>
-              <select value={form.shiftId} onChange={(e) => onSelectShift(e.target.value)}>
+              <select value={form.shiftId} disabled={Boolean(editingRow?.is_overtime)} onChange={(e) => onSelectShift(e.target.value)}>
                 <option value="">Ca mặc định</option>
-                {shifts.map((sh) => (
-                  <option key={sh.id} value={sh.id}>
-                    {sh.name} ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
-                  </option>
-                ))}
+                {shifts.map((sh) => {
+                  const { checkIn, checkOut } = manualShiftTimes(staffMap.get(form.userId)?.department, sh)
+                  return <option key={sh.id} value={sh.id}>{sh.name} ({checkIn}–{checkOut})</option>
+                })}
               </select>
             </label>
             <div className="tb-field">
@@ -350,18 +385,27 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                 value={form.checkOut}
                 onChange={(checkOut) => setForm({ ...form, checkOut })}
               />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={form.checkOutNextDay}
+                  onChange={(e) => setForm({ ...form, checkOutNextDay: e.target.checked })}
+                />
+                Ngày hôm sau
+              </label>
             </div>
           </div>
 
           <div className="tb-grid-2">
             <div className="tb-field">
-              <span className="tb-field-label">Tăng ca cộng thêm (phút)</span>
+              <span className="tb-field-label">Tăng ca (phút)</span>
               <div className="tb-inline-actions">
                 <input
                   type="number"
                   min={0}
                   max={1440}
-                  step={15}
+                  step={1}
+                  placeholder="Tự tính"
                   style={{ width: 100 }}
                   value={form.overtimeMinutes}
                   onChange={(e) => setForm({ ...form, overtimeMinutes: e.target.value })}
@@ -370,7 +414,7 @@ function DailyAttendanceTab({ staff, shifts }: { staff: TbStaffRow[]; shifts: Tb
                   <button
                     key={p.value}
                     type="button"
-                    className={Number(form.overtimeMinutes) === p.value ? 'primary' : undefined}
+                    className={form.overtimeMinutes === String(p.value) ? 'primary' : undefined}
                     onClick={() => setForm({ ...form, overtimeMinutes: String(p.value) })}
                   >
                     {p.label}
@@ -606,13 +650,15 @@ function TimesheetSummaryTab({ staff }: { staff: TbStaffRow[] }) {
 
   useEffect(() => {
     let cancelled = false
-    tbSupabase
+    fetchAllRows((start, end) => tbSupabase
       .from('attendance_logs')
       .select('*')
       .gte('work_date', from)
       .lte('work_date', to)
       .order('work_date', { ascending: true })
       .order('check_in_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(start, end))
       .then(({ data: rows, error }) => {
         if (!cancelled) setData({ list: rows ?? [], error: error ? errorMessage(error) : null })
       })
@@ -702,7 +748,11 @@ function TimesheetSummaryTab({ staff }: { staff: TbStaffRow[] }) {
   return (
     <div>
       <div className="tb-toolbar">
-        <MonthInput label="Tháng chấm công" value={month} max={todayVN().slice(0, 7)} onChange={setMonth} />
+        <MonthInput label="Tháng chấm công" value={month} max={todayVN().slice(0, 7)} onChange={(value) => {
+          if (value === month) return
+          setData(null)
+          setMonth(value)
+        }} />
         <button type="button" className="primary" disabled={summary.length === 0} onClick={exportExcel}>
           <Icon name="download" size={16} />
           <span>Xuất Excel (.xlsx)</span>
