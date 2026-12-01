@@ -6,6 +6,7 @@ export type QrPosterOptions = {
   address: string | null
   radiusMeters: number
   title?: string
+  shiftLabel?: string | null
 }
 
 // Sinh ảnh bảng QR tĩnh sắc nét để in dán tại cửa xưởng may
@@ -45,7 +46,10 @@ export async function renderQrPosterPng(opts: QrPosterOptions): Promise<string> 
 
   ctx.fillStyle = '#dbeafe'
   ctx.font = font(20, 500)
-  ctx.fillText('MÃ QR CHẤM CÔNG TẠI XƯỞNG MAY', width / 2, 122)
+  const subtitle = opts.shiftLabel?.trim()
+    ? `MÃ QR CHẤM CÔNG · ${opts.shiftLabel.trim().toUpperCase()}`
+    : 'MÃ QR CHẤM CÔNG TẠI XƯỞNG MAY'
+  ctx.fillText(subtitle, width / 2, 122)
 
   const qrSize = 500
   const qrX = (width - qrSize) / 2

@@ -21,6 +21,7 @@ import type { TbWorkshopSettings, TbWorkshopShift } from '../lib/types'
 
 type SearchPlace = { display_name: string; lat: string; lon: string }
 type ShiftTimes = Pick<TbWorkshopShift, 'start_time' | 'end_time' | 'break_start' | 'break_end'>
+type ShiftOption = Pick<TbWorkshopShift, 'id' | 'name' | 'start_time' | 'end_time' | 'break_start' | 'break_end' | 'is_default'>
 
 const MIN_RADIUS_METERS = 10
 const MAX_RADIUS_METERS = 2000
@@ -32,6 +33,8 @@ export function QrSetupPage() {
   const confirm = useConfirm()
 
   const [settings, setSettings] = useState<TbWorkshopSettings | null>(null)
+  const [shifts, setShifts] = useState<ShiftOption[]>([])
+  const [selectedShiftId, setSelectedShiftId] = useState('')
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -71,12 +74,21 @@ export function QrSetupPage() {
     let cancelled = false
     Promise.all([
       tbSupabase.from('workshop_settings').select('*').eq('id', 1).maybeSingle(),
-      tbSupabase.from('workshop_shifts').select('start_time,end_time,break_start,break_end')
-        .eq('is_default', true).order('created_at').order('id').limit(1).maybeSingle(),
-    ]).then(([{ data, error }, { data: shift, error: shiftError }]) => {
+      tbSupabase
+        .from('workshop_shifts')
+        .select('id,name,start_time,end_time,break_start,break_end,is_default')
+        .order('is_default', { ascending: false })
+        .order('created_at')
+        .order('id'),
+    ]).then(([{ data, error }, { data: shiftRows, error: shiftError }]) => {
       if (cancelled) return
       if (error || shiftError) setLoadError(errorMessage(error || shiftError))
-      else if (data) applyRow(data, shift)
+      else {
+        const list = (shiftRows ?? []) as ShiftOption[]
+        setShifts(list)
+        const def = list.find((s) => s.is_default) ?? list[0] ?? null
+        if (data) applyRow(data, def)
+      }
       setLoadedOnce(true)
     })
     return () => {
@@ -84,9 +96,21 @@ export function QrSetupPage() {
     }
   }, [applyRow])
 
+  const selectedShift = useMemo(
+    () => shifts.find((s) => s.id === selectedShiftId) ?? null,
+    [shifts, selectedShiftId],
+  )
+
+  const selectedShiftLabel = selectedShift
+    ? `${selectedShift.name} (${selectedShift.start_time.slice(0, 5)}–${selectedShift.end_time.slice(0, 5)})`
+    : null
+
   const checkinUrl = useMemo(
-    () => (settings ? `${getAppOrigin()}/checkin?k=${settings.qr_token}` : ''),
-    [settings],
+    () =>
+      settings
+        ? `${getAppOrigin()}/checkin?k=${settings.qr_token}${selectedShiftId ? `&s=${selectedShiftId}` : ''}`
+        : '',
+    [settings, selectedShiftId],
   )
 
   useEffect(() => {
@@ -257,6 +281,7 @@ export function QrSetupPage() {
         address: address || config?.workshop_address || APP_BRAND,
         radiusMeters: Number(radius),
         title: config?.workshop_address || APP_BRAND,
+        shiftLabel: selectedShiftLabel,
       })
     } catch (e) {
       toast.error(errorMessage(e))
@@ -273,10 +298,14 @@ export function QrSetupPage() {
         address: address || config?.workshop_address || APP_BRAND,
         radiusMeters: Number(radius),
         title: config?.workshop_address || APP_BRAND,
+        shiftLabel: selectedShiftLabel,
       })
       const a = document.createElement('a')
       a.href = pngUrl
-      a.download = 'qr-cham-cong.png'
+      const slug = selectedShift
+        ? '-' + selectedShift.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+        : ''
+      a.download = `qr-cham-cong${slug}.png`
       a.click()
     } catch (e) {
       toast.error(errorMessage(e))
@@ -330,6 +359,18 @@ export function QrSetupPage() {
               <p className="tb-card-desc">In khổ A4 dán tại cửa xưởng để nhân viên quét vào ca và tan ca</p>
             </div>
           </div>
+
+          <label className="tb-field" style={{ marginBottom: 12 }}>
+            <span className="tb-field-label">Ca áp dụng khi in / quét QR</span>
+            <select value={selectedShiftId} onChange={(e) => setSelectedShiftId(e.target.value)}>
+              <option value="">Mặc định (theo ca của từng nhân viên)</option>
+              {shifts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)})
+                </option>
+              ))}
+            </select>
+          </label>
 
           <div className="tb-qr-stage">
             {qrImgUrl && <img src={qrImgUrl} alt="Mã QR chấm công Thiên Bảo Clothes" className="tb-qr-img" />}

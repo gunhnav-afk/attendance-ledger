@@ -120,6 +120,22 @@ export function extractQrToken(scanned: string): string | null {
   return null
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function extractQrShiftId(scanned: string): string | null {
+  const raw = scanned.trim()
+  if (!raw) return null
+  try {
+    const u = new URL(raw)
+    const s = u.searchParams.get('s')?.trim()
+    if (s && UUID_RE.test(s)) return s
+  } catch {
+    // Thử đường dẫn tương đối
+  }
+  const m = raw.match(/[?&]s=([0-9a-f-]{36})/i)
+  return m?.[1] && UUID_RE.test(m[1]) ? m[1] : null
+}
+
 export function currentIsoTimestamp(): string {
   return new Date().toISOString()
 }

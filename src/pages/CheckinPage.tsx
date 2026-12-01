@@ -4,6 +4,7 @@ import { useConfirm } from '../lib/confirm'
 import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
 import {
   evaluateCheckinZone,
+  extractQrShiftId,
   extractQrToken,
   formatWorkedMinutes,
   mapAttendanceErrorMessage,
@@ -138,6 +139,7 @@ export function CheckinPage() {
   const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
   const urlQrToken = searchParams.get('k')?.trim() ?? ''
+  const urlShiftId = extractQrShiftId(`?s=${searchParams.get('s')?.trim() ?? ''}`) ?? ''
 
   const [permState, setPermState] = useState<PermState>('unknown')
   const [gps, setGps] = useState<GpsState>({ status: 'idle' })
@@ -153,6 +155,7 @@ export function CheckinPage() {
   const gpsRef = useRef<GpsState>(gps)
   const submittingRef = useRef(false)
   const pendingTokenRef = useRef<string | null>(urlQrToken || null)
+  const pendingShiftIdRef = useRef<string | null>(urlShiftId || null)
   const handledUrlTokenRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -325,9 +328,9 @@ export function CheckinPage() {
   }, [logs])
 
   const clearUrlToken = useCallback(() => {
-    if (!urlQrToken) return
+    if (!urlQrToken && !urlShiftId) return
     setSearchParams({}, { replace: true })
-  }, [setSearchParams, urlQrToken])
+  }, [setSearchParams, urlQrToken, urlShiftId])
 
   // Tiếp nhận mã QR từ link mở ngoài (Camera điện thoại / Zalo)
   useEffect(() => {
@@ -335,19 +338,22 @@ export function CheckinPage() {
       handledUrlTokenRef.current = null
       return
     }
-    if (handledUrlTokenRef.current === urlQrToken) return
-    handledUrlTokenRef.current = urlQrToken
+    const urlKey = `${urlQrToken}:${urlShiftId}`
+    if (handledUrlTokenRef.current === urlKey) return
+    handledUrlTokenRef.current = urlKey
     pendingTokenRef.current = urlQrToken
+    pendingShiftIdRef.current = urlShiftId || null
     if (permState === 'granted') {
       locateNow({ silentIfFresh: true })
     }
-  }, [locateNow, permState, urlQrToken])
+  }, [locateNow, permState, urlQrToken, urlShiftId])
 
   const executeAutoAttendance = useCallback(
-    async (token: string, fix: GpsReady) => {
+    async (token: string, fix: GpsReady, shiftId?: string | null) => {
       if (submittingRef.current) return
       if (!workshopPoint || !config) {
         pendingTokenRef.current = null
+        pendingShiftIdRef.current = null
         clearUrlToken()
         setFeedback({ tone: 'error', text: 'Quản lý chưa cài đặt vị trí bản đồ cho xưởng' })
         return
@@ -362,6 +368,7 @@ export function CheckinPage() {
       )
       if (!zone.allowed) {
         pendingTokenRef.current = null
+        pendingShiftIdRef.current = null
         clearUrlToken()
         setFeedback({ tone: 'error', text: OUT_OF_AREA_MESSAGE })
         return
@@ -373,6 +380,7 @@ export function CheckinPage() {
           p_lat: fix.lat,
           p_lng: fix.lng,
           p_accuracy_m: fix.accuracy,
+          p_shift_id: shiftId || null,
           ...(attendanceId ? { p_confirm_early: true, p_expected_attendance_id: attendanceId } : {}),
         })
 
@@ -381,6 +389,7 @@ export function CheckinPage() {
       try {
         let { data, error } = await send()
         pendingTokenRef.current = null
+        pendingShiftIdRef.current = null
         clearUrlToken()
 
         if (!error && data?.action === 'confirm_early') {
@@ -406,6 +415,7 @@ export function CheckinPage() {
         setVersion((v) => v + 1)
       } catch (error) {
         pendingTokenRef.current = null
+        pendingShiftIdRef.current = null
         clearUrlToken()
         setFeedback({ tone: 'error', text: mapAttendanceErrorMessage(errorMessage(error)) })
       } finally {
@@ -420,11 +430,12 @@ export function CheckinPage() {
   useEffect(() => {
     const token = pendingTokenRef.current
     if (!token || !config || gps.status !== 'ready') return
+    const shiftId = pendingShiftIdRef.current
     const timer = window.setTimeout(() => {
-      void executeAutoAttendance(token, gps)
+      void executeAutoAttendance(token, gps, shiftId)
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [config, executeAutoAttendance, gps, urlQrToken])
+  }, [config, executeAutoAttendance, gps, urlQrToken, urlShiftId])
 
   const handleEnableGpsClick = () => {
     setFeedback(null)
@@ -445,6 +456,7 @@ export function CheckinPage() {
   const onScannedCode = useCallback(
     (rawValue: string) => {
       const parsed = extractQrToken(rawValue)
+      const scannedShiftId = extractQrShiftId(rawValue)
       setScannerOpen(false)
       if (!parsed) {
         setFeedback({ tone: 'error', text: 'Mã QR vừa quét không thuộc xưởng Thiên Bảo Clothes' })
@@ -454,11 +466,12 @@ export function CheckinPage() {
 
       const currentGps = gpsRef.current
       if (currentGps.status === 'ready' && config && workshopPoint) {
-        void executeAutoAttendance(parsed, currentGps)
+        void executeAutoAttendance(parsed, currentGps, scannedShiftId)
         return
       }
 
       pendingTokenRef.current = parsed
+      pendingShiftIdRef.current = scannedShiftId
       locateNow({ silentIfFresh: true })
     },
     [config, executeAutoAttendance, locateNow, workshopPoint],

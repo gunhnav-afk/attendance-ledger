@@ -262,6 +262,7 @@ export type ThienBaoDatabase = {
           p_accuracy_m?: number | null
           p_confirm_early?: boolean
           p_expected_attendance_id?: string
+          p_shift_id?: string | null
         }
         Returns: TbQrAttendanceResult
       }

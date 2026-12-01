@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildAddressFallbackQueries,
   evaluateCheckinZone,
+  extractQrShiftId,
   extractQrToken,
   formatWorkedMinutes,
   haversineMeters,
@@ -98,6 +99,13 @@ describe('haversineMeters & giờ công', () => {
     const pointAt = (meters: number) => ({ ...workshop, lat: workshop.lat + meters / 111_195 })
     expect(evaluateCheckinZone(workshop, pointAt(9.9), 3, 10, 200)).toMatchObject({ meters: 10, allowed: true })
     expect(evaluateCheckinZone(workshop, pointAt(10.1), 3, 10, 200)).toMatchObject({ meters: 10, allowed: false })
+  })
+
+  it('tách mã QR token và shift id từ URL quét', () => {
+    const sid = '140d8cdd-4204-4e9e-b946-e4ee31e8efeb'
+    expect(extractQrToken(`https://example.com/checkin?k=abc_123_token_456&s=${sid}`)).toBe('abc_123_token_456')
+    expect(extractQrShiftId(`https://example.com/checkin?k=abc_123_token_456&s=${sid}`)).toBe(sid)
+    expect(extractQrShiftId('https://example.com/checkin?k=abc_123_token_456')).toBeNull()
   })
 
   it('tạo danh sách truy vấn thu gọn dần cho địa chỉ chi tiết', () => {
