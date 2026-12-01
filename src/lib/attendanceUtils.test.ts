@@ -92,6 +92,13 @@ describe('haversineMeters & giờ công', () => {
     )
   })
 
+  it('kiểm tra bán kính 10m trước khi làm tròn khoảng cách hiển thị', () => {
+    const workshop = { lat: 10, lng: 106 }
+    const pointAt = (meters: number) => ({ ...workshop, lat: workshop.lat + meters / 111_195 })
+    expect(evaluateCheckinZone(workshop, pointAt(9.9), 3, 10, 200)).toMatchObject({ meters: 10, allowed: true })
+    expect(evaluateCheckinZone(workshop, pointAt(10.1), 3, 10, 200)).toMatchObject({ meters: 10, allowed: false })
+  })
+
   it('kiểm tra SĐT hợp lệ và điều kiện bắt buộc bổ sung hồ sơ nhân viên', () => {
     expect(isValidPhoneVN('0901 234 567')).toBe(true)
     expect(isValidPhoneVN('+84901234567')).toBe(true)

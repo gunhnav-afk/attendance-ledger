@@ -21,7 +21,9 @@ import type { TbWorkshopSettings, TbWorkshopShift } from '../lib/types'
 type SearchPlace = { display_name: string; lat: string; lon: string }
 type ShiftTimes = Pick<TbWorkshopShift, 'start_time' | 'end_time' | 'break_start' | 'break_end'>
 
-const RADIUS_PRESETS = ['50', '100', '150', '200', '300', '500']
+const MIN_RADIUS_METERS = 10
+const MAX_RADIUS_METERS = 2000
+const RADIUS_PRESETS = [String(MIN_RADIUS_METERS), '20', '50', '100', '150', '200', '300', '500']
 
 export function QrSetupPage() {
   const { config, reload } = useWorkshop()
@@ -37,7 +39,7 @@ export function QrSetupPage() {
   const [searching, setSearching] = useState(false)
   const [searchResults, setSearchResults] = useState<SearchPlace[]>([])
   const [point, setPointState] = useState<GeoPoint | null>(null)
-  const [radius, setRadius] = useState('100')
+  const [radius, setRadius] = useState(String(MIN_RADIUS_METERS))
   const [shiftStart, setShiftStart] = useState('07:30')
   const [shiftEnd, setShiftEnd] = useState('17:00')
   const [breakStart, setBreakStart] = useState('11:30')
@@ -57,7 +59,7 @@ export function QrSetupPage() {
     } else {
       setPointState(null)
     }
-    setRadius(String(row.allowed_radius_m || 100))
+    setRadius(String(row.allowed_radius_m))
     setShiftStart((shift?.start_time ?? row.shift_start).slice(0, 5))
     setShiftEnd((shift?.end_time ?? row.shift_end).slice(0, 5))
     setBreakStart((shift ? shift.break_start : row.break_start)?.slice(0, 5) ?? '')
@@ -185,8 +187,8 @@ export function QrSetupPage() {
       return
     }
     const r = Number(radius)
-    if (!Number.isInteger(r) || r < 20 || r > 2000) {
-      setMsg({ ok: false, text: 'Bán kính chấm công phải từ 20 đến 2000 m' })
+    if (!Number.isInteger(r) || r < MIN_RADIUS_METERS || r > MAX_RADIUS_METERS) {
+      setMsg({ ok: false, text: `Bán kính chấm công phải từ ${MIN_RADIUS_METERS} đến ${MAX_RADIUS_METERS} m` })
       return
     }
     if (Boolean(breakStart) !== Boolean(breakEnd) || (breakStart && breakEnd <= breakStart)) {
@@ -228,7 +230,7 @@ export function QrSetupPage() {
       await printQrPoster({
         checkinUrl,
         address: address || config?.workshop_address || APP_BRAND,
-        radiusMeters: Number(radius) || 100,
+        radiusMeters: Number(radius),
         title: config?.workshop_address || APP_BRAND,
       })
     } catch (e) {
@@ -244,7 +246,7 @@ export function QrSetupPage() {
       const pngUrl = await renderQrPosterPng({
         checkinUrl,
         address: address || config?.workshop_address || APP_BRAND,
-        radiusMeters: Number(radius) || 100,
+        radiusMeters: Number(radius),
         title: config?.workshop_address || APP_BRAND,
       })
       const a = document.createElement('a')
@@ -382,7 +384,7 @@ export function QrSetupPage() {
               </div>
             )}
 
-            <InteractiveMapPicker point={point} radiusMeters={Number(radius) || 100} onPick={setPoint} />
+            <InteractiveMapPicker point={point} radiusMeters={Number(radius)} onPick={setPoint} />
 
             <div className="tb-grid-addr">
               <label>
