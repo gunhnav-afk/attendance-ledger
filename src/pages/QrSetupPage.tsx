@@ -484,12 +484,12 @@ export function QrSetupPage() {
                 <TimeInput24h label="Tan ca mặc định" value={shiftEnd} onChange={setShiftEnd} />
               </div>
               <div className="tb-field">
-                <span className="tb-field-label">Nghỉ trưa từ</span>
-                <TimeInput24h label="Nghỉ trưa từ" value={breakStart} onChange={setBreakStart} allowEmpty />
+                <span className="tb-field-label">Giờ nghỉ từ</span>
+                <TimeInput24h label="Giờ nghỉ từ" value={breakStart} onChange={setBreakStart} allowEmpty />
               </div>
               <div className="tb-field">
-                <span className="tb-field-label">Nghỉ trưa đến</span>
-                <TimeInput24h label="Nghỉ trưa đến" value={breakEnd} onChange={setBreakEnd} allowEmpty />
+                <span className="tb-field-label">Giờ nghỉ đến</span>
+                <TimeInput24h label="Giờ nghỉ đến" value={breakEnd} onChange={setBreakEnd} allowEmpty />
               </div>
             </div>
 

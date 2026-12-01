@@ -12,7 +12,7 @@ import { fetchAllRows } from '../lib/fetchAllRows'
 import { formatWorkedMinutes, minutesToHours } from '../lib/attendanceUtils'
 import { tbSupabase } from '../lib/supabase'
 import { useWorkshop } from '../lib/workshop'
-import type { TbAttendanceGrant, TbAttendanceLog, TbStaffRow, TbWorkshopShift } from '../lib/types'
+import type { TbAttendanceGrant, TbAttendanceLog, TbShiftBreak, TbStaffRow, TbWorkshopShift } from '../lib/types'
 
 const OVERTIME_PRESETS = [
   { label: '0p', value: 0 },
@@ -823,6 +823,25 @@ function TimesheetSummaryTab({ staff }: { staff: TbStaffRow[] }) {
   )
 }
 
+function shiftBreaksOf(sh: Pick<TbWorkshopShift, 'breaks' | 'break_start' | 'break_end'>): TbShiftBreak[] {
+  if (Array.isArray(sh.breaks) && sh.breaks.length > 0) {
+    return sh.breaks
+      .filter((b) => b?.start && b?.end)
+      .map((b) => ({ start: b.start.slice(0, 5), end: b.end.slice(0, 5) }))
+  }
+  if (sh.break_start && sh.break_end) {
+    return [{ start: sh.break_start.slice(0, 5), end: sh.break_end.slice(0, 5) }]
+  }
+  return []
+}
+
+function breakMinutes(b: TbShiftBreak): number {
+  const [sh, sm] = b.start.split(':').map(Number)
+  const [eh, em] = b.end.split(':').map(Number)
+  if (!Number.isFinite(sh) || !Number.isFinite(sm) || !Number.isFinite(eh) || !Number.isFinite(em)) return 0
+  return Math.max(0, eh * 60 + em - (sh * 60 + sm))
+}
+
 function ShiftsManagerTab({
   shifts,
   onChanged,
@@ -839,9 +858,7 @@ function ShiftsManagerTab({
   const [name, setName] = useState('')
   const [startTime, setStartTime] = useState('07:30')
   const [endTime, setEndTime] = useState('17:00')
-  const [hasBreak, setHasBreak] = useState(false)
-  const [breakStart, setBreakStart] = useState('11:30')
-  const [breakEnd, setBreakEnd] = useState('12:30')
+  const [breaks, setBreaks] = useState<TbShiftBreak[]>([])
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -849,11 +866,9 @@ function ShiftsManagerTab({
     setEditingId(null)
     setErr(null)
     setName('')
-    setStartTime('17:30')
-    setEndTime('21:30')
-    setHasBreak(false)
-    setBreakStart('11:30')
-    setBreakEnd('12:30')
+    setStartTime('16:00')
+    setEndTime('21:00')
+    setBreaks([{ start: '17:30', end: '18:00' }])
     setFormOpen(true)
   }
 
@@ -863,27 +878,49 @@ function ShiftsManagerTab({
     setName(sh.name)
     setStartTime(sh.start_time.slice(0, 5))
     setEndTime(sh.end_time.slice(0, 5))
-    setHasBreak(Boolean(sh.break_start && sh.break_end))
-    setBreakStart((sh.break_start ?? '11:30').slice(0, 5))
-    setBreakEnd((sh.break_end ?? '12:30').slice(0, 5))
+    setBreaks(shiftBreaksOf(sh))
     setFormOpen(true)
+  }
+
+  const addBreakRow = () => {
+    setBreaks((prev) => [
+      ...prev,
+      prev.length === 0 ? { start: '12:00', end: '13:00' } : { start: '17:30', end: '18:00' },
+    ])
+  }
+
+  const updateBreakRow = (index: number, patch: Partial<TbShiftBreak>) => {
+    setBreaks((prev) => prev.map((b, i) => (i === index ? { ...b, ...patch } : b)))
+  }
+
+  const removeBreakRow = (index: number) => {
+    setBreaks((prev) => prev.filter((_, i) => i !== index))
   }
 
   const saveShift = async () => {
     setErr(null)
     const cleanName = name.trim()
-    if (!cleanName) return setErr('Nhập tên ca làm việc (ví dụ: Ca sáng, Ca tối)')
+    if (!cleanName) return setErr('Nhập tên ca làm việc (ví dụ: Ca sáng, Ca ngoài giờ)')
     if (!startTime || !endTime) return setErr('Nhập giờ vào ca và giờ tan ca')
-    if (hasBreak && (!breakStart || !breakEnd || breakEnd <= breakStart)) {
-      return setErr('Giờ kết thúc nghỉ trưa phải sau giờ bắt đầu nghỉ')
+
+    const sortedBreaks = [...breaks].sort((a, b) => a.start.localeCompare(b.start))
+    for (let i = 0; i < sortedBreaks.length; i += 1) {
+      const b = sortedBreaks[i]
+      if (!b.start || !b.end || b.end <= b.start) {
+        return setErr('Giờ kết thúc nghỉ phải sau giờ bắt đầu nghỉ')
+      }
+      if (i > 0 && b.start < sortedBreaks[i - 1].end) {
+        return setErr('Các khung giờ nghỉ không được chồng lên nhau')
+      }
     }
 
     const payload = {
       name: cleanName,
       start_time: startTime,
       end_time: endTime,
-      break_start: hasBreak ? breakStart : null,
-      break_end: hasBreak ? breakEnd : null,
+      breaks: sortedBreaks,
+      break_start: sortedBreaks[0]?.start ?? null,
+      break_end: sortedBreaks[0]?.end ?? null,
     }
 
     setSaving(true)
@@ -973,22 +1010,47 @@ function ShiftsManagerTab({
               <span className="tb-field-label">Giờ tan ca</span>
               <TimeInput24h label="Giờ tan ca" value={endTime} onChange={setEndTime} />
             </div>
+          </div>
 
-            <div className="tb-field tb-span-2">
-              <span className="tb-field-label">Nghỉ trưa</span>
-              <label className="tb-toggle-box">
-                <input type="checkbox" checked={hasBreak} onChange={(e) => setHasBreak(e.target.checked)} />
-                <span>Trừ giờ nghỉ trưa trong ca này</span>
-              </label>
+          <div className="tb-field">
+            <div className="tb-toolbar" style={{ marginBottom: 4 }}>
+              <span className="tb-field-label">Giờ nghỉ trong ca (tự trừ khỏi giờ công)</span>
+              <button type="button" className="tb-ghost" onClick={addBreakRow}>
+                + Thêm giờ nghỉ
+              </button>
             </div>
-            <div className="tb-field">
-              <span className="tb-field-label">Nghỉ trưa từ</span>
-              <TimeInput24h label="Nghỉ trưa từ" disabled={!hasBreak} value={breakStart} onChange={setBreakStart} />
-            </div>
-            <div className="tb-field">
-              <span className="tb-field-label">Nghỉ trưa đến</span>
-              <TimeInput24h label="Nghỉ trưa đến" disabled={!hasBreak} value={breakEnd} onChange={setBreakEnd} />
-            </div>
+            {breaks.length === 0 ? (
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                Không trừ giờ nghỉ (bấm "+ Thêm giờ nghỉ" nếu ca có nghỉ trưa hoặc nghỉ tối)
+              </p>
+            ) : (
+              <div className="tb-variants-box">
+                {breaks.map((b, idx) => (
+                  <div key={idx} className="tb-variant-row">
+                    <span className="muted" style={{ fontSize: 13, minWidth: 64 }}>
+                      Nghỉ {idx + 1}
+                    </span>
+                    <div className="tb-variant-sizes">
+                      <TimeInput24h
+                        label={`Nghỉ ${idx + 1} từ`}
+                        value={b.start}
+                        onChange={(v) => updateBreakRow(idx, { start: v })}
+                      />
+                      <span className="muted">đến</span>
+                      <TimeInput24h
+                        label={`Nghỉ ${idx + 1} đến`}
+                        value={b.end}
+                        onChange={(v) => updateBreakRow(idx, { end: v })}
+                      />
+                    </div>
+                    <span className="tb-variant-total">{formatWorkedMinutes(breakMinutes(b))}</span>
+                    <button type="button" className="link danger" onClick={() => removeBreakRow(idx)}>
+                      Xoá
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {err && <p className="error">{err}</p>}
@@ -1012,13 +1074,15 @@ function ShiftsManagerTab({
               <tr>
                 <th>Tên ca</th>
                 <th>Giờ làm</th>
-                <th>Nghỉ trưa</th>
+                <th>Giờ nghỉ</th>
                 <th>Mặc định</th>
                 <th aria-label="Thao tác" />
               </tr>
             </thead>
             <tbody>
-              {shifts.map((sh) => (
+              {shifts.map((sh) => {
+                const shBreaks = shiftBreaksOf(sh)
+                return (
                 <tr key={sh.id}>
                   <td>
                     <strong>{sh.name}</strong>
@@ -1027,8 +1091,8 @@ function ShiftsManagerTab({
                     {sh.start_time.slice(0, 5)} đến {sh.end_time.slice(0, 5)}
                   </td>
                   <td className="muted">
-                    {sh.break_start && sh.break_end
-                      ? `${sh.break_start.slice(0, 5)} đến ${sh.break_end.slice(0, 5)}`
+                    {shBreaks.length > 0
+                      ? shBreaks.map((b) => `${b.start}–${b.end}`).join(' · ')
                       : 'Không trừ'}
                   </td>
                   <td>
@@ -1055,7 +1119,8 @@ function ShiftsManagerTab({
                     </button>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

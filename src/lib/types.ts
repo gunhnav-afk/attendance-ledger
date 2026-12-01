@@ -5,6 +5,11 @@ export type TbStatus = 'pending' | 'approved' | 'rejected'
 export type TbDepartment = 'Cắt' | 'May' | 'Ủi' | 'Đóng gói' | 'Phụ xưởng' | 'Quản lý'
 export type TbOrderStatus = 'pending' | 'cutting' | 'sewing' | 'finishing' | 'completed' | 'cancelled'
 
+export type TbShiftBreak = {
+  start: string
+  end: string
+}
+
 export type TbWorkshopShift = {
   id: string
   name: string
@@ -12,6 +17,7 @@ export type TbWorkshopShift = {
   end_time: string
   break_start: string | null
   break_end: string | null
+  breaks?: TbShiftBreak[] | null
   is_default: boolean
   created_at: string
 }
@@ -192,6 +198,7 @@ export type ThienBaoDatabase = {
           end_time: string
           break_start?: string | null
           break_end?: string | null
+          breaks?: TbShiftBreak[]
           is_default?: boolean
         }
         Update: {
@@ -200,6 +207,7 @@ export type ThienBaoDatabase = {
           end_time?: string
           break_start?: string | null
           break_end?: string | null
+          breaks?: TbShiftBreak[]
           is_default?: boolean
         }
         Relationships: []
