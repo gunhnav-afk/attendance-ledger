@@ -4,10 +4,17 @@ import { useConfirm } from '../lib/confirm'
 import { DatePicker } from '../components/DatePicker'
 import { errorMessage, formatAmount, formatDate, todayVN } from '../lib/format'
 import { currentIsoTimestamp } from '../lib/attendanceUtils'
+import {
+  calcOrderLoss,
+  DEFAULT_ORDER_SIZES,
+  formatVariantLine,
+  normalizeOrderVariants,
+  sumOrderVariants,
+} from '../lib/orderVariants'
 import { tbSupabase } from '../lib/supabase'
 import { useWorkshop } from '../lib/workshop'
 import { fetchAllRows } from '../lib/fetchAllRows'
-import type { TbOrderStatus, TbProductionOrder } from '../lib/types'
+import type { TbOrderStatus, TbOrderVariant, TbProductionOrder } from '../lib/types'
 
 const STATUS_META: Record<TbOrderStatus, { label: string; badge: string }> = {
   pending: { label: 'Chờ vải', badge: 'badge-low' },
@@ -26,11 +33,14 @@ type OrderDraft = {
   customerName: string
   plannedQty: string
   completedQty: string
+  variants: TbOrderVariant[]
   status: TbOrderStatus
   receivedDate: string
   dueDate: string
   note: string
 }
+
+const emptyVariant = (): TbOrderVariant => ({ color: '', sizes: {} })
 
 const emptyDraft = (): OrderDraft => ({
   orderCode: '',
@@ -38,6 +48,7 @@ const emptyDraft = (): OrderDraft => ({
   customerName: '',
   plannedQty: '',
   completedQty: '0',
+  variants: [emptyVariant()],
   status: 'cutting',
   receivedDate: todayVN(),
   dueDate: '',
@@ -55,6 +66,7 @@ export function OrdersPage() {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<TbProductionOrder | null>(null)
   const [draft, setDraft] = useState<OrderDraft>(emptyDraft)
+  const [customSizes, setCustomSizes] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -86,14 +98,31 @@ export function OrdersPage() {
     const all = orders?.rows ?? []
     const active = all.filter((o) => o.status !== 'completed' && o.status !== 'cancelled')
     const completed = all.filter((o) => o.status === 'completed').length
-    const totalPlanned = active.reduce((s, o) => s + o.planned_qty, 0)
-    const totalDone = active.reduce((s, o) => s + o.completed_qty, 0)
-    return { activeCount: active.length, completed, totalPlanned, totalDone }
+    const totalCut = active.reduce((s, o) => s + o.planned_qty, 0)
+    const totalDelivered = active.reduce((s, o) => s + o.completed_qty, 0)
+    return { activeCount: active.length, completed, totalCut, totalDelivered }
   }, [orders])
+
+  const sizeColumns = useMemo(() => {
+    const set = new Set<string>([...DEFAULT_ORDER_SIZES, ...customSizes])
+    for (const v of draft.variants) {
+      for (const s of Object.keys(v.sizes ?? {})) set.add(s)
+    }
+    return Array.from(set)
+  }, [customSizes, draft.variants])
+
+  const variantTotal = useMemo(() => sumOrderVariants(draft.variants), [draft.variants])
+
+  const draftLoss = useMemo(() => {
+    const cut = variantTotal > 0 ? variantTotal : Number(draft.plannedQty || '0')
+    const delivered = Number(draft.completedQty || '0')
+    return calcOrderLoss(Number.isFinite(cut) ? cut : 0, Number.isFinite(delivered) ? delivered : 0)
+  }, [variantTotal, draft.plannedQty, draft.completedQty])
 
   const openCreate = () => {
     setEditing(null)
     setFormError(null)
+    setCustomSizes([])
     setDraft(emptyDraft())
     setFormOpen(true)
   }
@@ -101,12 +130,15 @@ export function OrdersPage() {
   const openEdit = (row: TbProductionOrder) => {
     setEditing(row)
     setFormError(null)
+    const rowVariants = Array.isArray(row.variants) && row.variants.length > 0 ? row.variants : [emptyVariant()]
+    setCustomSizes([])
     setDraft({
       orderCode: row.order_code,
       styleName: row.style_name,
       customerName: row.customer_name ?? '',
       plannedQty: String(row.planned_qty),
       completedQty: String(row.completed_qty),
+      variants: rowVariants,
       status: row.status,
       receivedDate: row.received_date,
       dueDate: row.due_date ?? '',
@@ -116,20 +148,68 @@ export function OrdersPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const updateVariantColor = (index: number, color: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      variants: prev.variants.map((v, i) => (i === index ? { ...v, color } : v)),
+    }))
+  }
+
+  const updateVariantSize = (index: number, size: string, rawVal: string) => {
+    const qty = Math.max(0, Math.trunc(Number(rawVal || '0')))
+    setDraft((prev) => {
+      const nextVariants = prev.variants.map((v, i) => {
+        if (i !== index) return v
+        const nextSizes = { ...v.sizes }
+        if (qty > 0) nextSizes[size] = qty
+        else delete nextSizes[size]
+        return { ...v, sizes: nextSizes }
+      })
+      const sum = sumOrderVariants(nextVariants)
+      return {
+        ...prev,
+        variants: nextVariants,
+        plannedQty: sum > 0 ? String(sum) : prev.plannedQty,
+      }
+    })
+  }
+
+  const removeVariantRow = (index: number) => {
+    setDraft((prev) => {
+      const remaining = prev.variants.filter((_, i) => i !== index)
+      const nextVariants = remaining.length > 0 ? remaining : [emptyVariant()]
+      const sum = sumOrderVariants(nextVariants)
+      return {
+        ...prev,
+        variants: nextVariants,
+        plannedQty: sum > 0 ? String(sum) : prev.plannedQty,
+      }
+    })
+  }
+
+  const addCustomSize = () => {
+    const raw = window.prompt('Nhập tên size mới (ví dụ: 2XL, Freesize):')
+    const name = raw?.trim().toUpperCase()
+    if (!name) return
+    setCustomSizes((prev) => (prev.includes(name) ? prev : [...prev, name]))
+  }
+
   const saveOrder = async () => {
     setFormError(null)
     const code = draft.orderCode.trim().toUpperCase()
     const style = draft.styleName.trim()
-    const planned = Number(draft.plannedQty)
-    const completed = Number(draft.completedQty || '0')
+    const cleanedVariants = normalizeOrderVariants(draft.variants)
+    const variantSum = sumOrderVariants(cleanedVariants)
+    const cutQty = variantSum > 0 ? variantSum : Number(draft.plannedQty)
+    const deliveredQty = Number(draft.completedQty || '0')
 
-    if (!code) return setFormError('Nhập mã hàng (ví dụ: TB-01)')
-    if (!style) return setFormError('Nhập tên mẫu quần áo')
-    if (!Number.isInteger(planned) || planned <= 0 || planned > 1_000_000) {
-      return setFormError('Số lượng cần may phải là số nguyên lớn hơn 0')
+    if (!code) return setFormError('Nhập mã hàng (ví dụ: LR-0112)')
+    if (!style) return setFormError('Nhập tên mẫu quần áo (ví dụ: Lá rừng)')
+    if (!Number.isInteger(cutQty) || cutQty <= 0 || cutQty > 1_000_000) {
+      return setFormError('Số lượng cắt phải là số nguyên lớn hơn 0')
     }
-    if (!Number.isInteger(completed) || completed < 0 || completed > 1_000_000) {
-      return setFormError('Số lượng hoàn thành không hợp lệ')
+    if (!Number.isInteger(deliveredQty) || deliveredQty < 0 || deliveredQty > 1_000_000) {
+      return setFormError('Số lượng thực tế giao không hợp lệ')
     }
 
     setSaving(true)
@@ -137,8 +217,9 @@ export function OrdersPage() {
       order_code: code,
       style_name: style,
       customer_name: draft.customerName.trim() || null,
-      planned_qty: planned,
-      completed_qty: draft.status === 'completed' ? Math.max(completed, planned) : completed,
+      planned_qty: cutQty,
+      completed_qty: deliveredQty,
+      variants: cleanedVariants,
       status: draft.status,
       received_date: draft.receivedDate,
       due_date: draft.dueDate || null,
@@ -169,7 +250,7 @@ export function OrdersPage() {
       status: nextStatus,
       updated_at: currentIsoTimestamp(),
     }
-    if (nextStatus === 'completed' && row.completed_qty < row.planned_qty) {
+    if (nextStatus === 'completed' && row.completed_qty === 0) {
       patch.completed_qty = row.planned_qty
     }
     const { error } = await tbSupabase.from('production_orders').update(patch).eq('id', row.id)
@@ -204,7 +285,7 @@ export function OrdersPage() {
       <div className="tb-page-head">
         <div className="tb-page-title-group">
           <h1>Mã hàng xưởng may</h1>
-          <p className="tb-page-sub">Lệnh cắt may, tiến độ sản lượng và hạn giao</p>
+          <p className="tb-page-sub">Số lượng cắt theo màu/size, thực tế giao và số rớt</p>
         </div>
         {isManager && (
           <button type="button" className="primary" onClick={openCreate}>
@@ -219,9 +300,9 @@ export function OrdersPage() {
           <span className="tb-stat-value">{stats.activeCount} mã</span>
         </div>
         <div className="tb-stat">
-          <span className="tb-stat-label">Sản lượng đang gia công</span>
+          <span className="tb-stat-label">Thực giao / Tổng cắt</span>
           <span className="tb-stat-value">
-            {formatAmount(stats.totalDone)} / {formatAmount(stats.totalPlanned)} sp
+            {formatAmount(stats.totalDelivered)} / {formatAmount(stats.totalCut)}
           </span>
         </div>
         <div className="tb-stat">
@@ -244,16 +325,16 @@ export function OrdersPage() {
               <span className="tb-field-label">Mã hàng</span>
               <input
                 type="text"
-                placeholder="TB-2611-01"
+                placeholder="LR-0112"
                 value={draft.orderCode}
                 onChange={(e) => setDraft({ ...draft, orderCode: e.target.value })}
               />
             </label>
             <label>
-              <span className="tb-field-label">Tên mẫu quần áo</span>
+              <span className="tb-field-label">Tên mẫu / Lô hàng</span>
               <input
                 type="text"
-                placeholder="Áo sơ mi tay dài"
+                placeholder="Lá rừng"
                 value={draft.styleName}
                 onChange={(e) => setDraft({ ...draft, styleName: e.target.value })}
               />
@@ -269,24 +350,91 @@ export function OrdersPage() {
             </label>
           </div>
 
+          <div className="tb-field">
+            <div className="tb-toolbar" style={{ marginBottom: 4 }}>
+              <span className="tb-field-label">Chi tiết cắt theo màu & size (tự cộng tổng cắt)</span>
+              <div className="tb-inline-actions">
+                <button type="button" className="tb-ghost" onClick={addCustomSize}>
+                  + Size
+                </button>
+                <button
+                  type="button"
+                  className="tb-ghost"
+                  onClick={() => setDraft((prev) => ({ ...prev, variants: [...prev.variants, emptyVariant()] }))}
+                >
+                  + Thêm màu
+                </button>
+              </div>
+            </div>
+            <div className="tb-variants-box">
+              {draft.variants.map((variant, idx) => {
+                const subtotal = Object.values(variant.sizes ?? {}).reduce((s, n) => s + (Number(n) || 0), 0)
+                return (
+                  <div key={idx} className="tb-variant-row">
+                    <input
+                      type="text"
+                      className="tb-variant-color"
+                      placeholder={idx === 0 ? 'Lá rừng nhạt' : 'Lá rừng xám'}
+                      value={variant.color}
+                      onChange={(e) => updateVariantColor(idx, e.target.value)}
+                    />
+                    <div className="tb-variant-sizes">
+                      {sizeColumns.map((size) => (
+                        <label key={size} className="tb-size-chip">
+                          <span>{size}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="0"
+                            value={variant.sizes[size] ? String(variant.sizes[size]) : ''}
+                            onChange={(e) => updateVariantSize(idx, size, e.target.value)}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <span className="tb-variant-total">{formatAmount(subtotal)}</span>
+                    <button
+                      type="button"
+                      className="link danger"
+                      onClick={() => removeVariantRow(idx)}
+                      aria-label="Xoá dòng màu"
+                    >
+                      Xoá
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
           <div className="tb-grid-3">
             <label>
-              <span className="tb-field-label">Số lượng đặt (chiếc)</span>
+              <span className="tb-field-label">Số lượng cắt</span>
               <input
                 type="number"
                 min={1}
-                value={draft.plannedQty}
+                readOnly={variantTotal > 0}
+                value={variantTotal > 0 ? String(variantTotal) : draft.plannedQty}
                 onChange={(e) => setDraft({ ...draft, plannedQty: e.target.value })}
               />
             </label>
             <label>
-              <span className="tb-field-label">Đã hoàn thành (chiếc)</span>
+              <span className="tb-field-label">Thực tế giao</span>
               <input
                 type="number"
                 min={0}
                 value={draft.completedQty}
                 onChange={(e) => setDraft({ ...draft, completedQty: e.target.value })}
               />
+              {draftLoss.cut > 0 && Number(draft.completedQty || '0') > 0 && (
+                <small className="muted">
+                  {draftLoss.dropped > 0
+                    ? `Rớt: ${formatAmount(draftLoss.dropped)}`
+                    : draftLoss.extra > 0
+                      ? `Dư: ${formatAmount(draftLoss.extra)}`
+                      : 'Đủ hàng (rớt 0)'}
+                </small>
+              )}
             </label>
             <label>
               <span className="tb-field-label">Khâu hiện tại</span>
@@ -326,10 +474,10 @@ export function OrdersPage() {
           </div>
 
           <label>
-            <span className="tb-field-label">Quy cách màu, size và ghi chú may</span>
+            <span className="tb-field-label">Ghi chú may / chất liệu</span>
             <input
               type="text"
-              placeholder="Trắng 100 (S:30, M:40, L:30) · Đen 100 · Vải kate"
+              placeholder="Vải nỉ lá rừng · Bo tay đen"
               value={draft.note}
               onChange={(e) => setDraft({ ...draft, note: e.target.value })}
             />
@@ -375,7 +523,7 @@ export function OrdersPage() {
               <tr>
                 <th>Mã & Mẫu hàng</th>
                 <th>Khách / Lô</th>
-                <th>Tiến độ sản lượng</th>
+                <th>Cắt / Thực giao / Rớt</th>
                 <th>Khâu hiện tại</th>
                 <th>Hạn giao</th>
                 {isManager && <th aria-label="Thao tác" />}
@@ -384,21 +532,38 @@ export function OrdersPage() {
             <tbody>
               {filtered.map((row) => {
                 const ratio = Math.min(1, row.planned_qty > 0 ? row.completed_qty / row.planned_qty : 0)
+                const loss = calcOrderLoss(row.planned_qty, row.completed_qty)
+                const showLoss = row.completed_qty > 0 || row.status === 'completed'
+                const rowVariants = Array.isArray(row.variants) ? row.variants : []
                 return (
                   <tr key={row.id}>
                     <td className="tb-cell-wrap">
                       <strong>{row.order_code}</strong> {row.style_name}
+                      {rowVariants.map((v, i) => (
+                        <div key={i}>
+                          <small className="muted">{formatVariantLine(v)}</small>
+                        </div>
+                      ))}
                       {row.note && (
-                        <>
-                          <br />
+                        <div>
                           <small className="muted">{row.note}</small>
-                        </>
+                        </div>
                       )}
                     </td>
                     <td>{row.customer_name || '—'}</td>
                     <td>
-                      <div>
-                        <strong>{formatAmount(row.completed_qty)}</strong> / {formatAmount(row.planned_qty)}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span>
+                          <strong>{formatAmount(row.completed_qty)}</strong> / {formatAmount(row.planned_qty)}
+                        </span>
+                        {showLoss && loss.dropped > 0 && (
+                          <span className="badge badge-out">Rớt {formatAmount(loss.dropped)}</span>
+                        )}
+                        {showLoss && loss.dropped === 0 && (
+                          <span className="badge badge-ok">
+                            {loss.extra > 0 ? `Dư ${formatAmount(loss.extra)}` : 'Đủ hàng'}
+                          </span>
+                        )}
                       </div>
                       <div className="tb-progress" style={{ marginTop: 6 }}>
                         <div className="tb-progress-fill" style={{ transform: `scaleX(${ratio})` }} />

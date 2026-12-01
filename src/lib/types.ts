@@ -118,6 +118,11 @@ export type TbAttendanceToday =
       grant_shift_name: string | null
     }
 
+export type TbOrderVariant = {
+  color: string
+  sizes: Record<string, number>
+}
+
 export type TbProductionOrder = {
   id: string
   order_code: string
@@ -125,6 +130,7 @@ export type TbProductionOrder = {
   customer_name: string | null
   planned_qty: number
   completed_qty: number
+  variants?: TbOrderVariant[] | null
   status: TbOrderStatus
   received_date: string
   due_date: string | null
@@ -218,6 +224,7 @@ export type ThienBaoDatabase = {
           customer_name?: string | null
           planned_qty: number
           completed_qty?: number
+          variants?: TbOrderVariant[]
           status?: TbOrderStatus
           received_date?: string
           due_date?: string | null

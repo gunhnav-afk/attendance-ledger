@@ -2202,3 +2202,55 @@ button.danger {
   background: var(--surface);
   color: var(--text-h);
 }
+
+.tb-variants-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tb-variant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.tb-variant-color {
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+
+.tb-variant-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 2 1 300px;
+}
+
+.tb-size-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.tb-size-chip input {
+  width: 64px;
+  padding: 6px 8px;
+  text-align: center;
+}
+
+.tb-variant-total {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-h);
+  min-width: 48px;
+  text-align: right;
+}
