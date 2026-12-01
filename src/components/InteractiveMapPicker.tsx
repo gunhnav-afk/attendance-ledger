@@ -126,7 +126,7 @@ export function InteractiveMapPicker({
     }
 
     const latlng: L.LatLngExpression = [point.lat, point.lng]
-    const safeRadius = Number.isFinite(radiusMeters) && radiusMeters >= 20 ? radiusMeters : 100
+    const safeRadius = Number.isFinite(radiusMeters) && radiusMeters >= 10 ? radiusMeters : 100
 
     if (!markerRef.current) {
       const m = L.marker(latlng, { draggable: true, icon: PIN_ICON }).addTo(map)
