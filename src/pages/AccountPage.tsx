@@ -4,7 +4,7 @@ import { useToast } from '../lib/toast'
 import { errorMessage } from '../lib/format'
 import { isValidPhoneVN, normalizePhoneVN } from '../lib/attendanceUtils'
 import { tbSupabase } from '../lib/supabase'
-import { useTbAuth } from '../lib/auth'
+import { PASSWORD_MIN_LENGTH, useTbAuth } from '../lib/auth'
 
 export function AccountPage() {
   const { profile, session, refreshProfile } = useTbAuth()
@@ -39,7 +39,7 @@ export function AccountPage() {
   }
 
   const savePassword = async () => {
-    if (newPassword.length < 6) return setErr('Mật khẩu mới cần ít nhất 6 ký tự')
+    if (newPassword.length < PASSWORD_MIN_LENGTH) return setErr(`Mật khẩu mới cần ít nhất ${PASSWORD_MIN_LENGTH} ký tự`)
     if (newPassword !== confirmPassword) return setErr('Mật khẩu nhập lại chưa khớp')
     setErr(null)
     setSavingPass(true)
@@ -123,7 +123,7 @@ export function AccountPage() {
               <span className="tb-field-label">Mật khẩu mới</span>
               <PasswordInput
                 autoComplete="new-password"
-                placeholder="Ít nhất 6 ký tự"
+                placeholder={`Ít nhất ${PASSWORD_MIN_LENGTH} ký tự`}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
               />

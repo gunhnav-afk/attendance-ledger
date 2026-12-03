@@ -1,17 +1,8 @@
 import { formatWorkedMinutes } from './attendanceUtils'
+import { formatTimeVN } from './format'
 import type { TbQrAttendanceResult } from './types'
 
 export type ScanFeedback = { tone: 'ok' | 'info' | 'error'; text: string }
-
-export function formatTimeVN(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleTimeString('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-}
 
 // Vào/tan ca là thành công; đã vào ca / đã xong ca chỉ là thông tin, không phải lỗi
 export function describeScanResult(r: TbQrAttendanceResult): ScanFeedback {

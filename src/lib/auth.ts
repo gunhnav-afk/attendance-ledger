@@ -16,6 +16,8 @@ export type TbAuthState = {
   refreshProfile: () => void
 }
 
+export const PASSWORD_MIN_LENGTH = 6
+
 export const TbAuthContext = createContext<TbAuthState | null>(null)
 
 export function useTbAuth(): TbAuthState {

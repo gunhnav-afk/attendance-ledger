@@ -1,14 +1,8 @@
-const vnd = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
-
 const plainNumber = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
 
 // Số tiền không kèm ký hiệu ₫ (dùng khi tiêu đề cột đã ghi đơn vị)
 export function formatAmount(value: number): string {
   return plainNumber.format(value)
-}
-
-export function formatVND(value: number): string {
-  return vnd.format(value)
 }
 
 // Ngày hôm nay theo giờ Việt Nam, dạng 'YYYY-MM-DD' (khớp mặc định trong DB)
@@ -27,26 +21,6 @@ export function errorMessage(error: unknown): string {
 // 'YYYY-MM-DD' → 'dd/mm/yyyy'
 export function formatDate(iso: string): string {
   return iso.split('-').reverse().join('/')
-}
-
-// Bỏ dấu tiếng Việt + chữ thường, để tìm "bun dau" ra "Bún đậu"
-export function normalizeSearch(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .trim()
-}
-
-// Giới hạn chặn gõ nhầm (DB cũng kiểm tra cùng mức)
-export const MAX_QTY = 10000
-export const MAX_MONEY = 1_000_000_000
-
-// Ngày giao dịch không được ở tương lai (so với giờ Việt Nam)
-export function notFuture(date: string): true | string {
-  return date <= todayVN() || 'Không chọn ngày trong tương lai'
 }
 
 // Ngày tháng: làm việc trên chuỗi 'YYYY-MM-DD' theo UTC để không lệch múi giờ
@@ -75,23 +49,18 @@ export function monthEnd(iso: string, offset = 0): string {
   return toISO(Date.UTC(y, m + offset + 1, 0))
 }
 
-const compact = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
-
-// Số tiền rút gọn: tiếng Việt 1,2tr · 350k · 2,5 tỷ; ngôn ngữ khác theo chuẩn của locale (1.2M, 120万…)
-export function formatCompact(value: number, locale = 'vi-VN'): string {
-  if (locale !== 'vi-VN') {
-    return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
-  }
-  const abs = Math.abs(value)
-  if (abs >= 1e9) return `${compact.format(value / 1e9)} tỷ`
-  if (abs >= 1e6) return `${compact.format(value / 1e6)}tr`
-  if (abs >= 1e3) return `${compact.format(value / 1e3)}k`
-  return compact.format(value)
+// Giờ:phút theo giờ Việt Nam từ timestamp ISO
+export function formatTimeVN(iso: string | null | undefined, empty = '—'): string {
+  if (!iso) return empty
+  return new Date(iso).toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
 }
 
-// Viết hoa chữ cái đầu tiên (bỏ qua khoảng trắng đầu), giữ nguyên phần còn lại: "tắc tươi" → "Tắc tươi"
-export function capitalizeFirst(text: string): string {
-  const i = text.search(/\S/)
-  if (i < 0) return text
-  return text.slice(0, i) + text[i].toLocaleUpperCase('vi') + text.slice(i + 1)
+// Ghép ngày 'YYYY-MM-DD' + 'HH:mm' thành ISO theo giờ Việt Nam
+export function buildVnIso(dateStr: string, hhmm: string): string {
+  return `${dateStr}T${hhmm}:00+07:00`
 }

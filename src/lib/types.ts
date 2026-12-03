@@ -2,8 +2,12 @@
 
 export type TbRole = 'super_admin' | 'manager' | 'staff'
 export type TbStatus = 'pending' | 'approved' | 'rejected'
-export type TbDepartment = 'Cắt' | 'May' | 'Ủi' | 'Đóng gói' | 'Phụ xưởng' | 'Quản lý'
-export type TbOrderStatus = 'pending' | 'cutting' | 'sewing' | 'finishing' | 'completed' | 'cancelled'
+export const DEPARTMENTS = ['Cắt', 'May', 'Ủi', 'Đóng gói', 'Phụ xưởng', 'Quản lý'] as const
+export type TbDepartment = (typeof DEPARTMENTS)[number]
+
+// Thứ tự khâu sản xuất; khớp check constraint production_orders_status_check
+export const ORDER_STATUSES = ['pending', 'cutting', 'cut', 'sewing', 'finishing', 'completed', 'cancelled'] as const
+export type TbOrderStatus = (typeof ORDER_STATUSES)[number]
 
 export type TbShiftBreak = {
   start: string
@@ -162,7 +166,8 @@ export type TbStaffRow = {
 }
 
 export type TbQrAttendanceResult = {
-  id: string
+  id?: string
+  attendance_id?: string
   action: 'check_in' | 'check_out' | 'already_in' | 'confirm_early' | 'completed'
   timestamp: string | null
   distance_m?: number

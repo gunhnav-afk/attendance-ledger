@@ -54,7 +54,7 @@ export function parseGoogleMapInput(raw: string): { ok: true; point: GeoPoint } 
     const lat = Number(m[1])
     const lng = Number(m[2])
     if (isValidLatLng(lat, lng)) {
-      return { ok: true, point: { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) } }
+      return { ok: true, point: roundGeoPoint(lat, lng) }
     }
   }
 
@@ -62,10 +62,6 @@ export function parseGoogleMapInput(raw: string): { ok: true; point: GeoPoint } 
     ok: false,
     error: 'Không tìm thấy toạ độ hợp lệ. Ví dụ đúng: 10.762622, 106.660172 hoặc link Google Maps có @vĩ_độ,kinh_độ.',
   }
-}
-
-export function googleMapsEmbedUrl(point: GeoPoint, zoom = 18): string {
-  return `https://maps.google.com/maps?q=${point.lat},${point.lng}&z=${zoom}&hl=vi&output=embed`
 }
 
 export function googleMapsExternalUrl(point?: GeoPoint | null): string {
@@ -99,6 +95,16 @@ export function formatWorkedMinutes(minutes: number): string {
 }
 
 // Số giờ dạng thập phân 2 chữ số để tổng hợp / xuất Excel: 510 -> 8.5
+// Tổng phút công của một lượt chấm công (giờ ca + tăng ca)
+export function totalAttendanceMinutes(r: { worked_minutes: number | null; overtime_minutes: number | null }): number {
+  return (r.worked_minutes || 0) + (r.overtime_minutes || 0)
+}
+
+// Làm tròn toạ độ về 6 chữ số thập phân (~0,1m) trước khi lưu / hiển thị
+export function roundGeoPoint(lat: number, lng: number): GeoPoint {
+  return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) }
+}
+
 export function minutesToHours(minutes: number): number {
   return Math.round((Math.max(0, minutes) / 60) * 100) / 100
 }
@@ -121,6 +127,10 @@ export function extractQrToken(scanned: string): string | null {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function isShiftId(value: string): boolean {
+  return UUID_RE.test(value)
+}
 
 export function extractQrShiftId(scanned: string): string | null {
   const raw = scanned.trim()

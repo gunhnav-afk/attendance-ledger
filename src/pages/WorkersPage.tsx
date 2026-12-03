@@ -4,13 +4,40 @@ import { useToast } from '../lib/toast'
 import { useConfirm, usePrompt } from '../lib/confirm'
 import { PasswordInput } from '../components/PasswordInput'
 import { errorMessage } from '../lib/format'
+import { isValidPhoneVN, normalizePhoneVN } from '../lib/attendanceUtils'
+import { formatShiftLabel } from '../lib/shifts'
 import { tbSupabase } from '../lib/supabase'
-import { useTbAuth } from '../lib/auth'
+import { PASSWORD_MIN_LENGTH, useTbAuth } from '../lib/auth'
 import { useWorkshop } from '../lib/workshop'
-import type { TbDepartment, TbRole, TbStaffRow, TbWorkshopShift } from '../lib/types'
+import { DEPARTMENTS, type TbDepartment, type TbRole, type TbStaffRow, type TbWorkshopShift } from '../lib/types'
 
-const DEPARTMENTS: TbDepartment[] = ['Cắt', 'May', 'Ủi', 'Đóng gói', 'Phụ xưởng', 'Quản lý']
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const DEFAULT_DEPARTMENT: TbDepartment = 'May'
+const INVALID_PHONE_MESSAGE = 'Số điện thoại không hợp lệ (ví dụ: 0912345678)'
+
+function emptyCreateForm() {
+  return {
+    fullName: '',
+    email: '',
+    password: '',
+    workerCode: '',
+    department: DEFAULT_DEPARTMENT,
+    shiftId: '',
+    role: 'staff' as TbRole,
+    phone: '',
+  }
+}
+
+function personName(row: Pick<TbStaffRow, 'full_name' | 'email'>): string {
+  return row.full_name || row.email
+}
+
+// Số điện thoại có thể để trống (nhân viên tự bổ sung khi đăng nhập) nhưng nếu nhập thì phải hợp lệ
+function cleanOptionalPhone(raw: string): { ok: true; phone: string | null } | { ok: false } {
+  const phone = normalizePhoneVN(raw)
+  if (!phone) return { ok: true, phone: null }
+  return isValidPhoneVN(phone) ? { ok: true, phone } : { ok: false }
+}
 
 type CreateUserRes = { ok?: boolean; user_id?: string; error?: string }
 
@@ -25,7 +52,7 @@ async function invokeTbAdminUsers(body: Record<string, unknown>): Promise<Create
 }
 
 export function WorkersPage() {
-  const { session, isSuperAdmin } = useTbAuth()
+  const { session, isSuperAdmin, refreshProfile } = useTbAuth()
   const { reload: reloadWorkshop } = useWorkshop()
   const toast = useToast()
   const confirm = useConfirm()
@@ -37,16 +64,7 @@ export function WorkersPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
 
-  const [createForm, setCreateForm] = useState({
-    fullName: '',
-    email: '',
-    password: '',
-    workerCode: '',
-    department: 'May' as TbDepartment,
-    shiftId: '',
-    role: 'staff' as TbRole,
-    phone: '',
-  })
+  const [createForm, setCreateForm] = useState(emptyCreateForm)
   const [creating, setCreating] = useState(false)
   const [createErr, setCreateErr] = useState<string | null>(null)
 
@@ -74,23 +92,27 @@ export function WorkersPage() {
       .select('*')
       .order('is_default', { ascending: false })
       .order('start_time', { ascending: true })
-      .then(({ data }) => {
-        if (!cancelled && data) setShifts(data)
+      .then(({ data, error }) => {
+        if (cancelled) return
+        if (error) toast.error(`Không tải được danh sách ca: ${errorMessage(error)}`)
+        else setShifts(data ?? [])
       })
     return () => {
       cancelled = true
     }
-  }, [version])
+  }, [version, toast])
 
   const reload = () => setVersion((v) => v + 1)
 
+  // Duyệt mới vào tổ đã chọn; mở lại tài khoản bị khoá thì giữ nguyên vai trò và tổ cũ
   const approveToWorkshop = async (row: TbStaffRow) => {
-    const dept = pendingDept[row.user_id] ?? 'May'
+    const isReopen = row.status === 'rejected'
+    const dept = isReopen ? row.department : pendingDept[row.user_id] ?? DEFAULT_DEPARTMENT
     const shiftId = pendingShift[row.user_id] ?? row.shift_id ?? ''
     setBusyId(row.user_id)
     const { error } = await tbSupabase.rpc('workshop_approve_user', {
       p_user_id: row.user_id,
-      p_role: 'staff',
+      p_role: isReopen ? row.role : 'staff',
       p_department: dept,
       p_shift_id: shiftId || null,
     })
@@ -99,14 +121,14 @@ export function WorkersPage() {
       toast.error(errorMessage(error))
       return
     }
-    toast.success(`Đã duyệt ${row.full_name || row.email} vào tổ ${dept}`)
+    toast.success(isReopen ? `Đã mở lại quyền cho ${personName(row)}` : `Đã duyệt ${personName(row)} vào tổ ${dept}`)
     reload()
   }
 
   const lockOrReject = async (row: TbStaffRow) => {
     const ok = await confirm({
       title: 'Khoá quyền truy cập',
-      message: `Khoá quyền truy cập xưởng của ${row.full_name || row.email}?`,
+      message: `Khoá quyền truy cập xưởng của ${personName(row)}?`,
       confirmText: 'Khoá quyền',
       cancelText: 'Đóng',
       danger: true,
@@ -131,7 +153,9 @@ export function WorkersPage() {
 
     if (!fullName) return setCreateErr('Nhập họ tên nhân viên')
     if (!EMAIL_PATTERN.test(email)) return setCreateErr('Email đăng nhập không hợp lệ')
-    if (password.length < 6) return setCreateErr('Mật khẩu cần ít nhất 6 ký tự')
+    if (password.length < PASSWORD_MIN_LENGTH) return setCreateErr(`Mật khẩu cần ít nhất ${PASSWORD_MIN_LENGTH} ký tự`)
+    const phone = cleanOptionalPhone(createForm.phone)
+    if (!phone.ok) return setCreateErr(INVALID_PHONE_MESSAGE)
 
     setCreating(true)
     try {
@@ -143,20 +167,11 @@ export function WorkersPage() {
         role: createForm.role,
         department: createForm.department,
         worker_code: createForm.workerCode.trim() || null,
-        phone: createForm.phone.trim() || null,
+        phone: phone.phone,
         shift_id: createForm.shiftId || null,
       })
       toast.success(`Đã tạo tài khoản cho ${fullName}`)
-      setCreateForm({
-        fullName: '',
-        email: '',
-        password: '',
-        workerCode: '',
-        department: 'May',
-        shiftId: '',
-        role: 'staff',
-        phone: '',
-      })
+      setCreateForm(emptyCreateForm())
       setCreateOpen(false)
       reload()
     } catch (e) {
@@ -168,6 +183,11 @@ export function WorkersPage() {
 
   const saveWorkerMeta = async () => {
     if (!editing) return
+    const phone = cleanOptionalPhone(editing.phone)
+    if (!phone.ok) {
+      toast.error(INVALID_PHONE_MESSAGE)
+      return
+    }
     setBusyId(editing.userId)
     const { error } = await tbSupabase.rpc('workshop_update_worker', {
       p_user_id: editing.userId,
@@ -175,7 +195,7 @@ export function WorkersPage() {
       p_role: editing.role,
       p_worker_code: editing.workerCode.trim() || null,
       p_department: editing.department,
-      p_phone: editing.phone.trim() || null,
+      p_phone: phone.phone,
       p_note: editing.note.trim() || null,
       p_shift_id: editing.shiftId || null,
     })
@@ -185,27 +205,30 @@ export function WorkersPage() {
       return
     }
     toast.success('Đã cập nhật hồ sơ nhân sự')
-    if (editing.userId === session?.user.id) reloadWorkshop()
+    if (editing.userId === session?.user.id) {
+      refreshProfile()
+      reloadWorkshop()
+    }
     setEditing(null)
     reload()
   }
 
   const resetPassword = async (row: TbStaffRow) => {
     const newPass = await prompt({
-      title: `Đổi mật khẩu cho ${row.full_name || row.email}`,
-      message: 'Nhập mật khẩu mới (ít nhất 6 ký tự):',
+      title: `Đổi mật khẩu cho ${personName(row)}`,
+      message: `Nhập mật khẩu mới (ít nhất ${PASSWORD_MIN_LENGTH} ký tự):`,
       placeholder: 'Mật khẩu mới…',
       type: 'password',
       confirmText: 'Lưu mật khẩu',
       cancelText: 'Đóng',
-      minLength: 6,
+      minLength: PASSWORD_MIN_LENGTH,
       required: true,
     })
     if (!newPass) return
     setBusyId(row.user_id)
     try {
       await invokeTbAdminUsers({ action: 'set_password', user_id: row.user_id, password: newPass })
-      toast.success(`Đã đổi mật khẩu cho ${row.full_name || row.email}`)
+      toast.success(`Đã đổi mật khẩu cho ${personName(row)}`)
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -252,7 +275,7 @@ export function WorkersPage() {
                 <div className="tb-inline-actions tb-approval-actions">
                   <select
                     aria-label="Chọn tổ chuyên môn"
-                    value={pendingDept[u.user_id] ?? 'May'}
+                    value={pendingDept[u.user_id] ?? DEFAULT_DEPARTMENT}
                     onChange={(e) =>
                       setPendingDept((prev) => ({ ...prev, [u.user_id]: e.target.value as TbDepartment }))
                     }
@@ -271,7 +294,7 @@ export function WorkersPage() {
                     <option value="">Ca mặc định</option>
                     {shifts.map((sh) => (
                       <option key={sh.id} value={sh.id}>
-                        {sh.name} ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
+                        {formatShiftLabel(sh)}
                       </option>
                     ))}
                   </select>
@@ -367,7 +390,7 @@ export function WorkersPage() {
                 <option value="">Theo ca mặc định</option>
                 {shifts.map((sh) => (
                   <option key={sh.id} value={sh.id}>
-                    {sh.name} ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
+                    {formatShiftLabel(sh)}
                   </option>
                 ))}
               </select>
@@ -452,7 +475,7 @@ export function WorkersPage() {
                 <option value="">Theo ca mặc định</option>
                 {shifts.map((sh) => (
                   <option key={sh.id} value={sh.id}>
-                    {sh.name} ({sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)})
+                    {formatShiftLabel(sh)}
                   </option>
                 ))}
               </select>
@@ -514,6 +537,8 @@ export function WorkersPage() {
               {activeRows.map((u) => {
                 const isSelf = u.user_id === session?.user.id
                 const isRejected = u.status === 'rejected'
+                // Chỉ Chủ xưởng mới sửa / mở lại tài khoản Chủ xưởng (RPC chặn các trường hợp khác)
+                const canManage = u.role !== 'super_admin' || isSuperAdmin
                 return (
                   <tr key={u.user_id}>
                     <td>
@@ -543,8 +568,13 @@ export function WorkersPage() {
                       )}
                     </td>
                     <td className="actions">
-                      {isRejected ? (
-                        <button type="button" className="link" onClick={() => approveToWorkshop(u)}>
+                      {!canManage ? null : isRejected ? (
+                        <button
+                          type="button"
+                          className="link"
+                          disabled={busyId === u.user_id}
+                          onClick={() => approveToWorkshop(u)}
+                        >
                           Mở lại quyền
                         </button>
                       ) : (
@@ -568,7 +598,7 @@ export function WorkersPage() {
                           >
                             Sửa
                           </button>
-                          {!isSelf && (u.role !== 'super_admin' || isSuperAdmin) && (
+                          {!isSelf && (
                             <>
                               <button type="button" className="link" onClick={() => resetPassword(u)}>
                                 Đổi mật khẩu

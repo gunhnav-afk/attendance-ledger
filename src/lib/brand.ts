@@ -20,13 +20,21 @@ export function savePendingReturnUrl(pathWithSearch: string): void {
   }
 }
 
-export function consumePendingReturnUrl(): string | null {
+// Chỉ đọc (an toàn khi gọi trong render); xoá bằng clearPendingReturnUrl sau khi đã điều hướng
+export function peekPendingReturnUrl(): string | null {
   try {
     const saved = window.sessionStorage.getItem(RETURN_URL_KEY)
     if (!saved) return null
-    window.sessionStorage.removeItem(RETURN_URL_KEY)
     return saved.startsWith('/') && !saved.startsWith('//') ? saved : null
   } catch {
     return null
+  }
+}
+
+export function clearPendingReturnUrl(): void {
+  try {
+    window.sessionStorage.removeItem(RETURN_URL_KEY)
+  } catch {
+    // Bỏ qua khi trình duyệt khoá sessionStorage
   }
 }

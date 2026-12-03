@@ -10,8 +10,10 @@ import {
   buildAddressFallbackQueries,
   isValidLatLng,
   parseGoogleMapInput,
+  roundGeoPoint,
   type GeoPoint,
 } from '../lib/attendanceUtils'
+import { formatShiftLabel, shiftBreaksOf } from '../lib/shifts'
 import { tbSupabase } from '../lib/supabase'
 import { useWorkshop } from '../lib/workshop'
 import { printQrPoster, renderQrPosterPng } from '../lib/qrPoster'
@@ -21,7 +23,12 @@ import type { TbWorkshopSettings, TbWorkshopShift } from '../lib/types'
 
 type SearchPlace = { display_name: string; lat: string; lon: string }
 type ShiftTimes = Pick<TbWorkshopShift, 'start_time' | 'end_time' | 'break_start' | 'break_end'>
-type ShiftOption = Pick<TbWorkshopShift, 'id' | 'name' | 'start_time' | 'end_time' | 'break_start' | 'break_end' | 'is_default'>
+type ShiftOption = Pick<
+  TbWorkshopShift,
+  'id' | 'name' | 'start_time' | 'end_time' | 'break_start' | 'break_end' | 'breaks' | 'is_default'
+>
+
+const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=5&accept-language=vi&q='
 
 const MIN_RADIUS_METERS = 10
 const MAX_RADIUS_METERS = 2000
@@ -76,7 +83,7 @@ export function QrSetupPage() {
       tbSupabase.from('workshop_settings').select('*').eq('id', 1).maybeSingle(),
       tbSupabase
         .from('workshop_shifts')
-        .select('id,name,start_time,end_time,break_start,break_end,is_default')
+        .select('id,name,start_time,end_time,break_start,break_end,breaks,is_default')
         .order('is_default', { ascending: false })
         .order('created_at')
         .order('id'),
@@ -101,9 +108,12 @@ export function QrSetupPage() {
     [shifts, selectedShiftId],
   )
 
-  const selectedShiftLabel = selectedShift
-    ? `${selectedShift.name} (${selectedShift.start_time.slice(0, 5)}–${selectedShift.end_time.slice(0, 5)})`
-    : null
+  const selectedShiftLabel = selectedShift ? formatShiftLabel(selectedShift) : null
+  const defaultShiftBreakCount = useMemo(() => {
+    const def = shifts.find((s) => s.is_default)
+    return def ? shiftBreaksOf(def).length : 0
+  }, [shifts])
+
 
   const checkinUrl = useMemo(
     () =>
@@ -111,6 +121,21 @@ export function QrSetupPage() {
         ? `${getAppOrigin()}/checkin?k=${settings.qr_token}${selectedShiftId ? `&s=${selectedShiftId}` : ''}`
         : '',
     [settings, selectedShiftId],
+  )
+
+  // Bảng in dùng cấu hình đã lưu, không lấy giá trị đang sửa dở trên form
+  const posterOptions = useMemo(
+    () =>
+      checkinUrl && settings
+        ? {
+            checkinUrl,
+            address: settings.workshop_address || APP_BRAND,
+            radiusMeters: settings.allowed_radius_m,
+            title: settings.workshop_address || APP_BRAND,
+            shiftLabel: selectedShiftLabel,
+          }
+        : null,
+    [checkinUrl, settings, selectedShiftLabel],
   )
 
   useEffect(() => {
@@ -139,9 +164,14 @@ export function QrSetupPage() {
     [radius],
   )
 
+  const pickPlace = (place: SearchPlace) => {
+    setPoint(roundGeoPoint(Number(place.lat), Number(place.lon)))
+    if (!address.trim()) setAddress(place.display_name.split(',').slice(0, 3).join(',').trim())
+  }
+
   const handleSearchOrPaste = async () => {
     const q = searchQuery.trim()
-    if (!q) return
+    if (!q || searching) return
     setMsg(null)
     setSearchResults([])
 
@@ -164,8 +194,8 @@ export function QrSetupPage() {
       let matchedFallback = false
 
       for (let i = 0; i < queries.length; i += 1) {
-        const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=5&accept-language=vi&q=${encodeURIComponent(queries[i])}`
-        const resp = await fetch(url)
+        const resp = await fetch(`${NOMINATIM_SEARCH_URL}${encodeURIComponent(queries[i])}`)
+        if (!resp.ok) throw new Error(`Nominatim ${resp.status}`)
         const data = (await resp.json()) as SearchPlace[]
         if (Array.isArray(data) && data.length > 0) {
           items = data
@@ -180,9 +210,7 @@ export function QrSetupPage() {
           text: 'Không tìm thấy địa chỉ này. Hãy thử gõ tên đường kèm quận/huyện, dán link Google Maps hoặc bấm trực tiếp lên bản đồ.',
         })
       } else if (items.length === 1) {
-        const pt = { lat: Number(Number(items[0].lat).toFixed(6)), lng: Number(Number(items[0].lon).toFixed(6)) }
-        setPoint(pt)
-        if (!address.trim()) setAddress(items[0].display_name.split(',').slice(0, 3).join(',').trim())
+        pickPlace(items[0])
         if (matchedFallback) {
           setMsg({
             ok: true,
@@ -215,10 +243,7 @@ export function QrSetupPage() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false)
-        setPoint({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-        })
+        setPoint(roundGeoPoint(pos.coords.latitude, pos.coords.longitude))
         toast.success('Đã ghim theo vị trí hiện tại')
       },
       () => {
@@ -273,16 +298,10 @@ export function QrSetupPage() {
   }
 
   const handlePrintNow = async () => {
-    if (!checkinUrl) return
+    if (!posterOptions) return
     setPrinting(true)
     try {
-      await printQrPoster({
-        checkinUrl,
-        address: address || config?.workshop_address || APP_BRAND,
-        radiusMeters: Number(radius),
-        title: config?.workshop_address || APP_BRAND,
-        shiftLabel: selectedShiftLabel,
-      })
+      await printQrPoster(posterOptions)
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -291,15 +310,9 @@ export function QrSetupPage() {
   }
 
   const downloadPoster = async () => {
-    if (!checkinUrl) return
+    if (!posterOptions) return
     try {
-      const pngUrl = await renderQrPosterPng({
-        checkinUrl,
-        address: address || config?.workshop_address || APP_BRAND,
-        radiusMeters: Number(radius),
-        title: config?.workshop_address || APP_BRAND,
-        shiftLabel: selectedShiftLabel,
-      })
+      const pngUrl = await renderQrPosterPng(posterOptions)
       const a = document.createElement('a')
       a.href = pngUrl
       const slug = selectedShift
@@ -314,8 +327,12 @@ export function QrSetupPage() {
 
   const copyLink = async () => {
     if (!checkinUrl) return
-    await navigator.clipboard.writeText(checkinUrl)
-    toast.success('Đã sao chép liên kết chấm công')
+    try {
+      await navigator.clipboard.writeText(checkinUrl)
+      toast.success('Đã sao chép liên kết chấm công')
+    } catch {
+      toast.error('Trình duyệt chặn sao chép. Hãy chép thủ công: ' + checkinUrl)
+    }
   }
 
   const rotateQr = async () => {
@@ -366,7 +383,7 @@ export function QrSetupPage() {
               <option value="">Mặc định (theo ca của từng nhân viên)</option>
               {shifts.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} ({s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)})
+                  {formatShiftLabel(s)}
                 </option>
               ))}
             </select>
@@ -439,8 +456,7 @@ export function QrSetupPage() {
                     type="button"
                     className="tb-search-item"
                     onClick={() => {
-                      setPoint({ lat: Number(Number(item.lat).toFixed(6)), lng: Number(Number(item.lon).toFixed(6)) })
-                      if (!address.trim()) setAddress(item.display_name.split(',').slice(0, 3).join(',').trim())
+                      pickPlace(item)
                       setSearchResults([])
                     }}
                   >
@@ -492,6 +508,12 @@ export function QrSetupPage() {
                 <TimeInput24h label="Giờ nghỉ đến" value={breakEnd} onChange={setBreakEnd} allowEmpty />
               </div>
             </div>
+
+            {defaultShiftBreakCount > 1 && (
+              <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                Ca mặc định có {defaultShiftBreakCount} khung nghỉ; ô trên chỉ chỉnh khung nghỉ đầu tiên. Các khung còn lại sửa trong Quản lý danh sách ca.
+              </p>
+            )}
 
             <div className="tb-inline-actions" style={{ justifyContent: 'space-between' }}>
               <span className="muted" style={{ fontSize: 12.5 }}>

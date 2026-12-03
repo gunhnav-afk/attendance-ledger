@@ -18,4 +18,11 @@ describe('fetchAllRows', () => {
       : { data: null, error })
     expect(result).toEqual({ data: null, error })
   })
+
+  it('turns a thrown network error into an error result', async () => {
+    const result = await fetchAllRows<{ id: number }>(async () => {
+      throw new Error('Failed to fetch')
+    })
+    expect(result).toEqual({ data: null, error: { message: 'Failed to fetch' } })
+  })
 })

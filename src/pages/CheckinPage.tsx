@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useConfirm } from '../lib/confirm'
-import { errorMessage, formatDate, monthEnd, monthStart, todayVN } from '../lib/format'
+import { errorMessage, formatDate, formatTimeVN, monthEnd, monthStart, todayVN } from '../lib/format'
 import {
+  currentIsoTimestamp,
   evaluateCheckinZone,
   extractQrShiftId,
   extractQrToken,
   formatWorkedMinutes,
+  isShiftId,
   mapAttendanceErrorMessage,
   OUT_OF_AREA_MESSAGE,
 } from '../lib/attendanceUtils'
@@ -17,7 +19,7 @@ import { useTbAuth } from '../lib/auth'
 import { useWorkshop } from '../lib/workshop'
 import { fetchAllRows } from '../lib/fetchAllRows'
 import type { TbAttendanceLog, TbAttendanceToday } from '../lib/types'
-import { describeScanResult, formatTimeVN, type ScanFeedback as Feedback } from '../lib/scanResult'
+import { describeScanResult, type ScanFeedback as Feedback } from '../lib/scanResult'
 import { QrCameraScanner } from '../components/QrCameraScanner'
 
 type PermState = 'unknown' | 'granted' | 'prompt' | 'denied'
@@ -33,9 +35,25 @@ type GpsState =
   | { status: 'error'; code: GpsErrorCode; message: string }
 
 const GPS_FRESH_MS = 20_000
+const GPS_WATCHDOG_MS = 9500
+const GPS_UNAVAILABLE_MESSAGE = 'Chưa lấy được vị trí hiện tại. Hãy bật Định vị trên điện thoại rồi bấm Kiểm tra lại.'
 
 function currentTimestampMs(): number {
   return Date.now()
+}
+
+function positionToGps(pos: GeolocationPosition): GpsReady {
+  return {
+    status: 'ready',
+    lat: pos.coords.latitude,
+    lng: pos.coords.longitude,
+    accuracy: Math.max(1, Math.round(pos.coords.accuracy)),
+    updatedAt: currentTimestampMs(),
+  }
+}
+
+function isFreshFix(fix: GpsReady): boolean {
+  return currentTimestampMs() - fix.updatedAt < GPS_FRESH_MS
 }
 
 function getLocationUnlockHint(): string {
@@ -72,23 +90,11 @@ function acquireBrowserGps(onDone: (next: GpsState) => void): () => void {
   }
 
   const watchdogId = window.setTimeout(() => {
-    finish({
-      status: 'error',
-      code: 'timeout',
-      message: 'Chưa lấy được vị trí hiện tại. Hãy bật Định vị trên điện thoại rồi bấm Kiểm tra lại.',
-    })
-  }, 9500)
-
-  const toReady = (pos: GeolocationPosition): GpsReady => ({
-    status: 'ready',
-    lat: pos.coords.latitude,
-    lng: pos.coords.longitude,
-    accuracy: Math.max(1, Math.round(pos.coords.accuracy)),
-    updatedAt: currentTimestampMs(),
-  })
+    finish({ status: 'error', code: 'timeout', message: GPS_UNAVAILABLE_MESSAGE })
+  }, GPS_WATCHDOG_MS)
 
   navigator.geolocation.getCurrentPosition(
-    (pos) => finish(toReady(pos)),
+    (pos) => finish(positionToGps(pos)),
     (err) => {
       if (finished) return
       if (err.code === err.PERMISSION_DENIED) {
@@ -101,7 +107,7 @@ function acquireBrowserGps(onDone: (next: GpsState) => void): () => void {
       }
       // Tầng 2: hạ sang định vị mạng/Wi-Fi để không bị kẹt trong nhà xưởng hoặc trên PC
       navigator.geolocation.getCurrentPosition(
-        (pos2) => finish(toReady(pos2)),
+        (pos2) => finish(positionToGps(pos2)),
         (err2) => {
           if (err2.code === err2.PERMISSION_DENIED) {
             finish({
@@ -110,11 +116,7 @@ function acquireBrowserGps(onDone: (next: GpsState) => void): () => void {
               message: getLocationUnlockHint(),
             })
           } else {
-            finish({
-              status: 'error',
-              code: 'unavailable',
-              message: 'Chưa lấy được vị trí hiện tại. Hãy bật Định vị trên điện thoại rồi bấm Kiểm tra lại.',
-            })
+            finish({ status: 'error', code: 'unavailable', message: GPS_UNAVAILABLE_MESSAGE })
           }
         },
         { enableHighAccuracy: false, timeout: 3500, maximumAge: 30_000 },
@@ -129,17 +131,14 @@ function acquireBrowserGps(onDone: (next: GpsState) => void): () => void {
   }
 }
 
-function currentIsoNow(): string {
-  return new Date(currentTimestampMs()).toISOString()
-}
-
 export function CheckinPage() {
   const { session } = useTbAuth()
   const { config, isManager } = useWorkshop()
   const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
   const urlQrToken = searchParams.get('k')?.trim() ?? ''
-  const urlShiftId = extractQrShiftId(`?s=${searchParams.get('s')?.trim() ?? ''}`) ?? ''
+  const rawUrlShiftId = searchParams.get('s')?.trim() ?? ''
+  const urlShiftId = isShiftId(rawUrlShiftId) ? rawUrlShiftId : ''
 
   const [permState, setPermState] = useState<PermState>('unknown')
   const [gps, setGps] = useState<GpsState>({ status: 'idle' })
@@ -148,7 +147,8 @@ export function CheckinPage() {
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [today, setToday] = useState<TbAttendanceToday | null>(null)
   const [month, setMonth] = useState(() => todayVN().slice(0, 7))
-  const [logs, setLogs] = useState<{ rows: TbAttendanceLog[]; error: string | null } | null>(null)
+  const [logsState, setLogs] = useState<{ month: string; rows: TbAttendanceLog[]; error: string | null } | null>(null)
+  const logs = logsState?.month === month ? logsState : null
   const [version, setVersion] = useState(0)
 
   const cancelLocateRef = useRef<(() => void) | null>(null)
@@ -173,7 +173,7 @@ export function CheckinPage() {
     const hasFreshFix =
       opts?.silentIfFresh &&
       current.status === 'ready' &&
-      currentTimestampMs() - current.updatedAt < GPS_FRESH_MS
+      isFreshFix(current)
 
     cancelLocateRef.current?.()
     if (!hasFreshFix) {
@@ -205,13 +205,7 @@ export function CheckinPage() {
         (pos) => {
           if (cancelled) return
           setPermState('granted')
-          setGps({
-            status: 'ready',
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracy: Math.max(1, Math.round(pos.coords.accuracy)),
-            updatedAt: currentTimestampMs(),
-          })
+          setGps(positionToGps(pos))
         },
         (err) => {
           if (cancelled || err.code !== err.PERMISSION_DENIED) return
@@ -276,7 +270,7 @@ export function CheckinPage() {
       .order('id', { ascending: false })
       .range(start, end))
       .then(({ data, error }) => {
-        if (!cancelled) setLogs({ rows: data ?? [], error: error ? errorMessage(error) : null })
+        if (!cancelled) setLogs({ month, rows: data ?? [], error: error ? errorMessage(error) : null })
       })
     return () => {
       cancelled = true
@@ -291,7 +285,7 @@ export function CheckinPage() {
       if (document.visibilityState !== 'visible') return
       const request = ++requestNumber
       const { data, error } = await tbSupabase.rpc('get_my_attendance_today')
-      if (!cancelled && request === requestNumber) setToday(error ? null : data)
+      if (!cancelled && request === requestNumber && !error) setToday(data)
     }
     void refreshToday()
     const interval = window.setInterval(refreshToday, 60_000)
@@ -395,7 +389,7 @@ export function CheckinPage() {
         if (!error && data?.action === 'confirm_early') {
           const ok = await confirm({
             title: 'Xác nhận về sớm',
-            message: `${data.shift_name || 'Ca làm'} kết thúc lúc ${data.shift_end}. Bạn muốn tan ca sớm lúc ${formatTimeVN(currentIsoNow())}?`,
+            message: `${data.shift_name || 'Ca làm'} kết thúc lúc ${data.shift_end}. Bạn muốn tan ca sớm lúc ${formatTimeVN(currentIsoTimestamp())}?`,
             confirmText: 'Xác nhận về sớm',
             cancelText: 'Ở lại làm tiếp',
           })
@@ -403,7 +397,7 @@ export function CheckinPage() {
             setFeedback({ tone: 'info', text: 'Bạn vẫn đang trong ca. Quét lại mã QR khi tan ca.' })
             return
           }
-          ;({ data, error } = await send(data.id))
+          ;({ data, error } = await send(data.attendance_id))
         }
 
         if (error || !data) {
@@ -430,12 +424,16 @@ export function CheckinPage() {
   useEffect(() => {
     const token = pendingTokenRef.current
     if (!token || !config || gps.status !== 'ready') return
+    if (!isFreshFix(gps)) {
+      locateNow({ silentIfFresh: false })
+      return
+    }
     const shiftId = pendingShiftIdRef.current
     const timer = window.setTimeout(() => {
       void executeAutoAttendance(token, gps, shiftId)
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [config, executeAutoAttendance, gps, urlQrToken, urlShiftId])
+  }, [config, executeAutoAttendance, gps, locateNow, urlQrToken, urlShiftId])
 
   const handleEnableGpsClick = () => {
     setFeedback(null)
@@ -465,7 +463,7 @@ export function CheckinPage() {
       setFeedback(null)
 
       const currentGps = gpsRef.current
-      if (currentGps.status === 'ready' && config && workshopPoint) {
+      if (currentGps.status === 'ready' && isFreshFix(currentGps) && config && workshopPoint) {
         void executeAutoAttendance(parsed, currentGps, scannedShiftId)
         return
       }

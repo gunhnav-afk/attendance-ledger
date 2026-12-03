@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { PasswordInput } from '../components/PasswordInput'
-import { APP_BRAND, APP_SUBTITLE, consumePendingReturnUrl } from '../lib/brand'
+import { APP_BRAND, APP_SUBTITLE, clearPendingReturnUrl, peekPendingReturnUrl } from '../lib/brand'
 import { errorMessage } from '../lib/format'
 import { isValidPhoneVN, normalizePhoneVN } from '../lib/attendanceUtils'
 import { useToast } from '../lib/toast'
-import { useTbAuth } from '../lib/auth'
+import { PASSWORD_MIN_LENGTH, useTbAuth } from '../lib/auth'
 import { BrandLogo } from '../components/BrandLogo'
 
 function GoogleIcon() {
@@ -46,9 +46,13 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (session) clearPendingReturnUrl()
+  }, [session])
+
   if (loading) return <div className="tb-login"><p className="muted">Đang tải…</p></div>
   if (session) {
-    const from = (location.state as { from?: string } | null)?.from ?? consumePendingReturnUrl() ?? '/'
+    const from = (location.state as { from?: string } | null)?.from ?? peekPendingReturnUrl() ?? '/'
     return <Navigate to={from} replace />
   }
 
@@ -91,7 +95,7 @@ export function LoginPage() {
     }
 
     if (!cleanEmail || !password) return setError('Vui lòng nhập email và mật khẩu')
-    if (password.length < 6) return setError('Mật khẩu cần ít nhất 6 ký tự')
+    if (password.length < PASSWORD_MIN_LENGTH) return setError(`Mật khẩu cần ít nhất ${PASSWORD_MIN_LENGTH} ký tự`)
 
     setSubmitting(true)
     try {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useToast } from '../lib/toast'
-import { useConfirm } from '../lib/confirm'
+import { useConfirm, usePrompt } from '../lib/confirm'
 import { DatePicker } from '../components/DatePicker'
 import { errorMessage, formatAmount, formatDate, todayVN } from '../lib/format'
 import { currentIsoTimestamp } from '../lib/attendanceUtils'
@@ -10,22 +10,28 @@ import {
   formatVariantLine,
   normalizeOrderVariants,
   sumOrderVariants,
+  syncPlannedQty,
 } from '../lib/orderVariants'
 import { tbSupabase } from '../lib/supabase'
-import { useWorkshop } from '../lib/workshop'
 import { fetchAllRows } from '../lib/fetchAllRows'
-import type { TbOrderStatus, TbOrderVariant, TbProductionOrder } from '../lib/types'
+import { ORDER_STATUSES, type TbOrderStatus, type TbOrderVariant, type TbProductionOrder } from '../lib/types'
 
-const STATUS_META: Record<TbOrderStatus, { label: string; badge: string }> = {
-  pending: { label: 'Chờ vải', badge: 'badge-low' },
-  cutting: { label: 'Đang cắt', badge: 'badge-low' },
-  sewing: { label: 'Đang may', badge: 'badge-ok' },
-  finishing: { label: 'Ủi & Đóng gói', badge: 'badge-ok' },
-  completed: { label: 'Hoàn thành', badge: 'badge-ok' },
-  cancelled: { label: 'Đã huỷ', badge: 'badge-out' },
+const STATUS_LABEL: Record<TbOrderStatus, string> = {
+  pending: 'Chờ vải',
+  cutting: 'Đang cắt',
+  cut: 'Đã cắt',
+  sewing: 'Đang may',
+  finishing: 'Ủi & Đóng gói',
+  completed: 'Hoàn thành',
+  cancelled: 'Đã huỷ',
 }
 
-const STATUS_KEYS: TbOrderStatus[] = ['pending', 'cutting', 'sewing', 'finishing', 'completed', 'cancelled']
+// Giới hạn khớp check constraint của bảng production_orders
+const MAX_ORDER_QTY = 1_000_000
+const MAX_ORDER_CODE_LENGTH = 50
+const MAX_STYLE_NAME_LENGTH = 200
+
+const isActiveOrder = (o: TbProductionOrder) => o.status !== 'completed' && o.status !== 'cancelled'
 
 type OrderDraft = {
   orderCode: string
@@ -56,9 +62,10 @@ const emptyDraft = (): OrderDraft => ({
 })
 
 export function OrdersPage() {
-  const { isManager } = useWorkshop()
   const toast = useToast()
   const confirm = useConfirm()
+  const prompt = usePrompt()
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null)
 
   const [orders, setOrders] = useState<{ rows: TbProductionOrder[]; error: string | null } | null>(null)
   const [version, setVersion] = useState(0)
@@ -90,13 +97,13 @@ export function OrdersPage() {
   const filtered = useMemo(() => {
     const all = orders?.rows ?? []
     if (statusFilter === 'all') return all
-    if (statusFilter === 'active') return all.filter((o) => o.status !== 'completed' && o.status !== 'cancelled')
+    if (statusFilter === 'active') return all.filter(isActiveOrder)
     return all.filter((o) => o.status === statusFilter)
   }, [orders, statusFilter])
 
   const stats = useMemo(() => {
     const all = orders?.rows ?? []
-    const active = all.filter((o) => o.status !== 'completed' && o.status !== 'cancelled')
+    const active = all.filter(isActiveOrder)
     const completed = all.filter((o) => o.status === 'completed').length
     const totalCut = active.reduce((s, o) => s + o.planned_qty, 0)
     const totalDelivered = active.reduce((s, o) => s + o.completed_qty, 0)
@@ -165,11 +172,10 @@ export function OrdersPage() {
         else delete nextSizes[size]
         return { ...v, sizes: nextSizes }
       })
-      const sum = sumOrderVariants(nextVariants)
       return {
         ...prev,
         variants: nextVariants,
-        plannedQty: sum > 0 ? String(sum) : prev.plannedQty,
+        plannedQty: syncPlannedQty(prev.variants, nextVariants, prev.plannedQty),
       }
     })
   }
@@ -178,17 +184,23 @@ export function OrdersPage() {
     setDraft((prev) => {
       const remaining = prev.variants.filter((_, i) => i !== index)
       const nextVariants = remaining.length > 0 ? remaining : [emptyVariant()]
-      const sum = sumOrderVariants(nextVariants)
       return {
         ...prev,
         variants: nextVariants,
-        plannedQty: sum > 0 ? String(sum) : prev.plannedQty,
+        plannedQty: syncPlannedQty(prev.variants, nextVariants, prev.plannedQty),
       }
     })
   }
 
-  const addCustomSize = () => {
-    const raw = window.prompt('Nhập tên size mới (ví dụ: 2XL, Freesize):')
+  const addCustomSize = async () => {
+    const raw = await prompt({
+      title: 'Thêm size',
+      message: 'Nhập tên size mới (ví dụ: 2XL, Freesize):',
+      placeholder: '2XL',
+      confirmText: 'Thêm size',
+      cancelText: 'Đóng',
+      required: true,
+    })
     const name = raw?.trim().toUpperCase()
     if (!name) return
     setCustomSizes((prev) => (prev.includes(name) ? prev : [...prev, name]))
@@ -204,12 +216,17 @@ export function OrdersPage() {
     const deliveredQty = Number(draft.completedQty || '0')
 
     if (!code) return setFormError('Nhập mã hàng (ví dụ: LR-0112)')
+    if (code.length > MAX_ORDER_CODE_LENGTH) return setFormError(`Mã hàng tối đa ${MAX_ORDER_CODE_LENGTH} ký tự`)
     if (!style) return setFormError('Nhập tên mẫu quần áo (ví dụ: Lá rừng)')
-    if (!Number.isInteger(cutQty) || cutQty <= 0 || cutQty > 1_000_000) {
+    if (style.length > MAX_STYLE_NAME_LENGTH) return setFormError(`Tên mẫu tối đa ${MAX_STYLE_NAME_LENGTH} ký tự`)
+    if (!Number.isInteger(cutQty) || cutQty <= 0 || cutQty > MAX_ORDER_QTY) {
       return setFormError('Số lượng cắt phải là số nguyên lớn hơn 0')
     }
-    if (!Number.isInteger(deliveredQty) || deliveredQty < 0 || deliveredQty > 1_000_000) {
+    if (!Number.isInteger(deliveredQty) || deliveredQty < 0 || deliveredQty > MAX_ORDER_QTY) {
       return setFormError('Số lượng thực tế giao không hợp lệ')
+    }
+    if (draft.dueDate && draft.dueDate < draft.receivedDate) {
+      return setFormError('Hạn giao không được trước ngày nhận')
     }
 
     setSaving(true)
@@ -226,16 +243,21 @@ export function OrdersPage() {
       note: draft.note.trim() || null,
     }
 
-    const { error } = editing
+    const { data: savedRows, error } = editing
       ? await tbSupabase
           .from('production_orders')
           .update({ ...payload, updated_at: currentIsoTimestamp() })
           .eq('id', editing.id)
-      : await tbSupabase.from('production_orders').insert(payload)
+          .select('id')
+      : await tbSupabase.from('production_orders').insert(payload).select('id')
 
     setSaving(false)
     if (error) {
       setFormError(/duplicate|unique/i.test(error.message) ? `Mã hàng "${code}" đã tồn tại` : errorMessage(error))
+      return
+    }
+    if (!savedRows?.length) {
+      setFormError('Mã hàng không còn tồn tại hoặc bạn không có quyền sửa. Hãy tải lại trang.')
       return
     }
 
@@ -246,6 +268,17 @@ export function OrdersPage() {
   }
 
   const quickStatusChange = async (row: TbProductionOrder, nextStatus: TbOrderStatus) => {
+    if (busyOrderId) return
+    if (nextStatus === 'cancelled') {
+      const ok = await confirm({
+        title: 'Huỷ mã hàng',
+        message: `Chuyển ${row.order_code} sang "${STATUS_LABEL.cancelled}"?`,
+        confirmText: 'Huỷ mã hàng',
+        cancelText: 'Đóng',
+        danger: true,
+      })
+      if (!ok) return
+    }
     const patch: { status: TbOrderStatus; completed_qty?: number; updated_at: string } = {
       status: nextStatus,
       updated_at: currentIsoTimestamp(),
@@ -253,12 +286,30 @@ export function OrdersPage() {
     if (nextStatus === 'completed' && row.completed_qty === 0) {
       patch.completed_qty = row.planned_qty
     }
-    const { error } = await tbSupabase.from('production_orders').update(patch).eq('id', row.id)
+    setBusyOrderId(row.id)
+    const { data: updatedRows, error } = await tbSupabase
+      .from('production_orders')
+      .update(patch)
+      .eq('id', row.id)
+      .select('id')
+    setBusyOrderId(null)
+    if (!error && !updatedRows?.length) {
+      toast.error(`Không cập nhật được ${row.order_code}. Hãy tải lại trang.`)
+      return
+    }
     if (error) {
       toast.error(errorMessage(error))
       return
     }
-    toast.success(`Đã chuyển ${row.order_code} sang "${STATUS_META[nextStatus].label}"`)
+    toast.success(`Đã chuyển ${row.order_code} sang "${STATUS_LABEL[nextStatus]}"`)
+    // Giữ form đang mở đồng bộ để lần lưu sau không ghi đè khâu vừa đổi
+    if (editing?.id === row.id) {
+      setDraft((prev) => ({
+        ...prev,
+        status: nextStatus,
+        completedQty: patch.completed_qty !== undefined ? String(patch.completed_qty) : prev.completedQty,
+      }))
+    }
     setVersion((v) => v + 1)
   }
 
@@ -271,12 +322,20 @@ export function OrdersPage() {
       danger: true,
     })
     if (!ok) return
-    const { error } = await tbSupabase.from('production_orders').delete().eq('id', row.id)
+    const { data: deletedRows, error } = await tbSupabase.from('production_orders').delete().eq('id', row.id).select('id')
+    if (!error && !deletedRows?.length) {
+      toast.error(`Không xoá được ${row.order_code}. Hãy tải lại trang.`)
+      return
+    }
     if (error) {
       toast.error(errorMessage(error))
       return
     }
     toast.success(`Đã xoá mã hàng ${row.order_code}`)
+    if (editing?.id === row.id) {
+      setFormOpen(false)
+      setEditing(null)
+    }
     setVersion((v) => v + 1)
   }
 
@@ -287,11 +346,9 @@ export function OrdersPage() {
           <h1>Mã hàng xưởng may</h1>
           <p className="tb-page-sub">Số lượng cắt theo màu/size, thực tế giao và số rớt</p>
         </div>
-        {isManager && (
-          <button type="button" className="primary" onClick={openCreate}>
-            <span>Thêm mã hàng</span>
-          </button>
-        )}
+        <button type="button" className="primary" onClick={openCreate}>
+          <span>Thêm mã hàng</span>
+        </button>
       </div>
 
       <div className="tb-stats">
@@ -311,7 +368,7 @@ export function OrdersPage() {
         </div>
       </div>
 
-      {isManager && formOpen && (
+      {formOpen && (
         <div className="card form" style={{ marginBottom: 20 }}>
           <div className="tb-toolbar" style={{ marginBottom: 0 }}>
             <h2>{editing ? `Sửa mã hàng ${editing.order_code}` : 'Tạo mã hàng mới'}</h2>
@@ -442,9 +499,9 @@ export function OrdersPage() {
                 value={draft.status}
                 onChange={(e) => setDraft({ ...draft, status: e.target.value as TbOrderStatus })}
               >
-                {STATUS_KEYS.map((k) => (
+                {ORDER_STATUSES.map((k) => (
                   <option key={k} value={k}>
-                    {STATUS_META[k].label}
+                    {STATUS_LABEL[k]}
                   </option>
                 ))}
               </select>
@@ -501,9 +558,9 @@ export function OrdersPage() {
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
             <option value="active">Đang sản xuất</option>
             <option value="all">Tất cả mã hàng</option>
-            {STATUS_KEYS.map((k) => (
+            {ORDER_STATUSES.map((k) => (
               <option key={k} value={k}>
-                {STATUS_META[k].label}
+                {STATUS_LABEL[k]}
               </option>
             ))}
           </select>
@@ -526,7 +583,7 @@ export function OrdersPage() {
                 <th>Cắt / Thực giao / Rớt</th>
                 <th>Khâu hiện tại</th>
                 <th>Hạn giao</th>
-                {isManager && <th aria-label="Thao tác" />}
+                <th aria-label="Thao tác" />
               </tr>
             </thead>
             <tbody>
@@ -570,33 +627,28 @@ export function OrdersPage() {
                       </div>
                     </td>
                     <td>
-                      {isManager ? (
-                        <select
-                          aria-label={`Khâu của ${row.order_code}`}
-                          value={row.status}
-                          onChange={(e) => quickStatusChange(row, e.target.value as TbOrderStatus)}
-                        >
-                          {STATUS_KEYS.map((k) => (
-                            <option key={k} value={k}>
-                              {STATUS_META[k].label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span className={`badge ${STATUS_META[row.status].badge}`}>{STATUS_META[row.status].label}</span>
-                      )}
+                      <select
+                        aria-label={`Khâu của ${row.order_code}`}
+                        value={row.status}
+                        disabled={busyOrderId === row.id}
+                        onChange={(e) => quickStatusChange(row, e.target.value as TbOrderStatus)}
+                      >
+                        {ORDER_STATUSES.map((k) => (
+                          <option key={k} value={k}>
+                            {STATUS_LABEL[k]}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td>{row.due_date ? formatDate(row.due_date) : '—'}</td>
-                    {isManager && (
-                      <td className="actions">
-                        <button type="button" className="link" onClick={() => openEdit(row)}>
-                          Sửa
-                        </button>
-                        <button type="button" className="link danger" onClick={() => removeOrder(row)}>
-                          Xoá
-                        </button>
-                      </td>
-                    )}
+                    <td className="actions">
+                      <button type="button" className="link" onClick={() => openEdit(row)}>
+                        Sửa
+                      </button>
+                      <button type="button" className="link danger" onClick={() => removeOrder(row)}>
+                        Xoá
+                      </button>
+                    </td>
                   </tr>
                 )
               })}

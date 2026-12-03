@@ -30,6 +30,13 @@ export function sumOrderVariants(variants: TbOrderVariant[]): number {
   return total
 }
 
+// Số lượng cắt tự lấy theo tổng màu/size; khi xoá hết size thì xoá luôn số đã tự điền
+export function syncPlannedQty(prevVariants: TbOrderVariant[], nextVariants: TbOrderVariant[], prevPlanned: string): string {
+  const nextSum = sumOrderVariants(nextVariants)
+  if (nextSum > 0) return String(nextSum)
+  return sumOrderVariants(prevVariants) > 0 ? '' : prevPlanned
+}
+
 export function formatVariantLine(variant: TbOrderVariant): string {
   const entries = Object.entries(variant.sizes ?? {}).filter(([, q]) => q > 0)
   const subtotal = entries.reduce((s, [, q]) => s + q, 0)

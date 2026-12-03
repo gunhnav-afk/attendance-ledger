@@ -47,10 +47,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [userId, profileVersion])
 
-  const isCurrentLoad = userId !== null && loaded?.userId === userId && loaded.version === profileVersion
-  const profile = isCurrentLoad ? loaded.profile : null
-  const profileError = isCurrentLoad && loaded.error
-  const loading = !sessionReady || (userId !== null && !isCurrentLoad)
+  // Giữ hồ sơ cũ trong lúc refreshProfile tải lại để không gỡ cả khung ứng dụng
+  const hasLoadForUser = userId !== null && loaded?.userId === userId
+  const profile = hasLoadForUser ? loaded.profile : null
+  const profileError = hasLoadForUser && loaded.error
+  const loading = !sessionReady || (userId !== null && !hasLoadForUser)
 
   const signIn = useCallback(async (email: string, password: string) => {
     const { error } = await tbSupabase.auth.signInWithPassword({ email, password })

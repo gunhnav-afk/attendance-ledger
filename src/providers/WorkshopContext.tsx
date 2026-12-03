@@ -18,14 +18,19 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false
-    tbSupabase.rpc('get_workshop_public_config').then(({ data, error }) => {
-      if (cancelled) return
-      setLoaded({
-        version,
-        config: error ? null : data,
-        error: error ? errorMessage(error) : null,
-      })
-    })
+    tbSupabase.rpc('get_workshop_public_config').then(
+      ({ data, error }) => {
+        if (cancelled) return
+        setLoaded({
+          version,
+          config: error ? null : data,
+          error: error ? errorMessage(error) : null,
+        })
+      },
+      (error: unknown) => {
+        if (!cancelled) setLoaded({ version, config: null, error: errorMessage(error) })
+      },
+    )
     return () => {
       cancelled = true
     }
